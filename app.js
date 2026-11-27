@@ -515,7 +515,7 @@ function importBackup() {
 async function exportCSV() {
   const rows = [['تاریخ', 'نوع', 'شرح', 'مبلغ', 'حساب', 'مشتری']]; const T = { sale: 'فروش', cpay: 'دریافت', return: 'برگشت', copen: 'مانده قبلی', expense: 'هزینه', purchase: 'خرید', chq: 'چک', dpay: 'پرداخت بدهی', transfer: 'انتقال' };
   S.tx.slice().sort((a, b) => a.date < b.date ? -1 : 1).forEach(t => { const i = txInfo(t); rows.push([C.normDigits(C.fmtDate(t.date)), T[t.t] || t.t, i.title, Math.round(i.amt), accName(t.acc || t.from), custName(t.cust)]); });
-  const csv = '﻿' + rows.map(r => r.map(v => '"' + String(v).replace(/"/g, '""') + '"').join(',')).join('\n');
+  const csv = '\ufeff' + rows.map(r => r.map(v => '"' + String(v).replace(/"/g, '""') + '"').join(',')).join('\n');
   await shareOrDownload(new File([csv], 'accounting-' + today() + '.csv', { type: 'text/csv' }), 'حسابداری');
 }
 
