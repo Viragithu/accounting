@@ -363,9 +363,9 @@ function payObl(o) {
   } else {
     const it = o.ref; const bill = S.bills.find(x => x.id === it.bill);
     sheet(bill.name, (b, close) => {
-      const amt = moneyField('مبلغ قبض / پرداخت این ماه', o.known ? o.amount : 0); const a = accSelectWithWarn(defAcc('bill', 'a_cash'), 0); const date = dateField('تاریخ پرداخت'); const err = errBox();
+      const amt = moneyField('مبلغ قبض / پرداخت این ماه', o.known ? o.amount : (bill.last || 0)); const a = accSelectWithWarn(defAcc('bill', 'a_cash'), 0); const date = dateField('تاریخ پرداخت'); const err = errBox();
       b.append(h('div', { class: 'summary' }, 'سررسید: ' + C.fmtDateLong(it.due) + (bill.scope === 'home' ? ' • هزینه‌ی خانه' : ' • هزینه‌ی مغازه')), amt.el, field('از کدام حساب؟', a.sel, a.w), date.el, err,
-        h('button', { class: 'btn', onclick: () => { const v = amt.get(), dt = date.get(); if (!v || !dt) { err.textContent = 'مبلغ و تاریخ را درست بنویس.'; return; } rememberAcc('bill', a.sel.value); bill.amount = v; it.status = 'paid'; it.amount = v; close(); addTx({ t: 'expense', date: dt, amount: v, acc: a.sel.value, cat: bill.name, scope: bill.scope, billItem: it.id }, 'پرداخت شد'); } }, 'پرداخت شد'),
+        h('button', { class: 'btn', onclick: () => { const v = amt.get(), dt = date.get(); if (!v || !dt) { err.textContent = 'مبلغ و تاریخ را درست بنویس.'; return; } rememberAcc('bill', a.sel.value); bill.last = v; it.status = 'paid'; it.amount = v; close(); addTx({ t: 'expense', date: dt, amount: v, acc: a.sel.value, cat: bill.name, scope: bill.scope, billItem: it.id }, 'پرداخت شد'); } }, 'پرداخت شد'),
         h('div', { style: 'height:8px' }), h('div', { class: 'btns' }, h('button', { class: 'btn sec', onclick: () => { close(); billForm(bill); } }, 'ویرایش این هزینه‌ی ثابت'), h('button', { class: 'btn sec', onclick: () => { it.status = 'skipped'; save(); close(); render(); } }, 'این ماه رد شود')));
     });
   }
