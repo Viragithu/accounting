@@ -129,13 +129,23 @@
   };
 
   /* ---------- هزینه‌های ثابت (قبض/اجاره) ---------- */
+  // برای هر هزینه‌ی ثابت، از ماه شروعش تا ماه جاری یک مورد می‌سازد؛ ماهی که اپ باز نشده هم جا نمی‌افتد.
   C.ensureBills = (S, today) => {
-    const ym = C.ym(today); const [y, m] = ym.split('-').map(Number); let changed = false;
+    const cur = C.ym(today); let changed = false;
     S.bills.filter(b => b.active !== false).forEach(b => {
-      if (S.billItems.some(i => i.bill === b.id && i.ym === ym)) return;
-      const due = C.jToISO(y, m, Math.min(b.day || 1, C.jMonthLen(y, m)));
-      S.billItems.push({ id: 'bi' + b.id + ym, bill: b.id, ym, due, amount: null, status: 'pending' });
-      changed = true;
+      if (!b.from) { // هزینه‌های قدیمی: از اولین موردی که ساخته شده
+        const yms = S.billItems.filter(i => i.bill === b.id).map(i => i.ym).sort();
+        b.from = yms[0] || cur; changed = true;
+      }
+      let ym = b.from > cur ? cur : b.from;
+      if (C.ymShift(cur, -24) > ym) ym = C.ymShift(cur, -24); // حداکثر ۲ سال عقب
+      for (; ym <= cur; ym = C.ymShift(ym, 1)) {
+        if (S.billItems.some(i => i.bill === b.id && i.ym === ym)) continue;
+        const [y, m] = ym.split('-').map(Number);
+        const due = C.jToISO(y, m, Math.min(b.day || 1, C.jMonthLen(y, m)));
+        S.billItems.push({ id: 'bi' + b.id + ym, bill: b.id, ym, due, amount: null, status: 'pending' });
+        changed = true;
+      }
     });
     return changed;
   };
@@ -187,6 +197,9 @@
     let sales = 0, returns = 0, stock = 0, shopExp = 0, draw = 0, count = 0;
     const shopCats = {}, homeCats = {};
     const bump = (o, k, v) => { o[k] = (o[k] || 0) + v; };
+    // خرید شخصی: هر بار که پولش واقعاً پرداخت شد (نقد، پاس شدن چک، قسط) برداشت حساب می‌شود
+    const pKind = {}; S.tx.forEach(t => { if (t.t === 'purchase') pKind[t.id] = t; });
+    const personalOf = pid => { const p = pid && pKind[pid]; return p && p.kind === 'personal' ? p : null; };
     for (const t of S.tx) {
       if (!t.date || C.ym(t.date) !== ym) continue;
       count++;
@@ -196,8 +209,16 @@
       else if (t.t === 'purchase') {
         const itx = t.interest || 0;
         if (t.kind === 'stock') stock += t.total;
-        else if (t.kind === 'personal') { draw += t.total; bump(homeCats, t.title || 'خرید شخصی', t.total); }
-        if (itx) { if (t.kind === 'personal') { draw += itx; bump(homeCats, 'سود خرید اقساطی', itx); } else { shopExp += itx; bump(shopCats, 'سود خرید اقساطی', itx); } }
+        else if (t.kind === 'personal') { if (t.cash) { draw += t.cash; bump(homeCats, t.title || 'خرید شخصی', t.cash); } }
+        if (itx && t.kind !== 'personal') { shopExp += itx; bump(shopCats, 'سود خرید اقساطی', itx); }
+      }
+      else if (t.t === 'chq') {
+        const c = S.cheques.find(x => x.id === t.cheque); const p = personalOf(c && c.purchase);
+        if (p) { draw += t.amount; bump(homeCats, (p.title || 'خرید شخصی') + ' (چک)', t.amount); }
+      }
+      else if (t.t === 'dpay') {
+        const d = S.debts.find(x => x.id === t.debt); const p = personalOf(d && d.purchase);
+        if (p) { draw += t.amount; bump(homeCats, (p.title || 'خرید شخصی') + ' (قسط و سود)', t.amount); }
       }
     }
     return { sales, returns, stock, shopExp, draw, count, profit: sales - returns - stock - shopExp, shopCats, homeCats };

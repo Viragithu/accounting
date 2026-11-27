@@ -31,10 +31,10 @@ const h = (tag, props, ...kids) => {
 };
 const num = (n, cls) => h('span', { class: 'num ' + (cls || '') }, C.fmt(n));
 let tt;
-function toast(msg, undo) {
+function toast(msg, undo, label, ms) {
   const el = $('#toast'); el.innerHTML = ''; el.append(h('span', null, msg));
-  if (undo) el.append(h('button', { onclick: () => { undo(); el.classList.remove('on'); } }, 'برگشت'));
-  el.classList.add('on'); clearTimeout(tt); tt = setTimeout(() => el.classList.remove('on'), undo ? 7000 : 2600);
+  if (undo) el.append(h('button', { onclick: () => { undo(); el.classList.remove('on'); } }, label || 'برگشت'));
+  el.classList.add('on'); clearTimeout(tt); tt = setTimeout(() => el.classList.remove('on'), ms || (undo ? 7000 : 2600));
 }
 function sheet(title, build) {
   const body = h('div'); $('#toast').classList.remove('on');
@@ -390,7 +390,7 @@ function billForm(bl) {
       class: 'btn', onclick: () => {
         const dd = Math.round(C.num(day.value)); if (!name.value.trim()) { err.textContent = 'اسم را بنویس.'; return; } if (dd < 1 || dd > 31) { err.textContent = 'روز ماه بین ۱ تا ۳۱ باشد.'; return; }
         if (bl) { bl.name = name.value.trim(); bl.scope = scope.get(); bl.day = dd; bl.amount = amt.get(); }
-        else { S.bills.push({ id: C.uid(), name: name.value.trim(), scope: scope.get(), day: dd, amount: amt.get(), active: true }); if (!S.cats.some(c => c.n === name.value.trim())) S.cats.push({ n: name.value.trim(), scope: scope.get() }); }
+        else { S.bills.push({ id: C.uid(), name: name.value.trim(), scope: scope.get(), day: dd, amount: amt.get(), active: true, from: C.ym(today()) }); if (!S.cats.some(c => c.n === name.value.trim())) S.cats.push({ n: name.value.trim(), scope: scope.get() }); }
         C.ensureBills(S, today()); save(); close(); render(); toast('ذخیره شد');
       },
     }, 'ذخیره'), bl ? h('div', null, h('div', { style: 'height:8px' }), h('button', { class: 'btn sec', onclick: () => { if (confirm('این هزینه‌ی ثابت حذف شود؟')) { S.bills = S.bills.filter(x => x.id !== bl.id); S.billItems = S.billItems.filter(x => x.bill !== bl.id || x.status === 'paid'); save(); close(); render(); } } }, 'حذف')) : '');
@@ -560,7 +560,16 @@ function render() {
 function boot() {
   S = load(); try { navigator.storage && navigator.storage.persist && navigator.storage.persist(); } catch (e) { /* ignore */ }
   render(); showLock();
-  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => { });
+  if ('serviceWorker' in navigator) {
+    const had = !!navigator.serviceWorker.controller; let shown = false;
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (!had || shown) return; shown = true;
+      toast('نسخه‌ی تازه‌ی برنامه آماده است.', () => location.reload(), 'به‌روز کن', 600000);
+    });
+    navigator.serviceWorker.register('sw.js').then(reg => {
+      document.addEventListener('visibilitychange', () => { if (!document.hidden) reg.update().catch(() => { }); });
+    }).catch(() => { });
+  }
 }
 window.__acc = { get S() { return S; }, render, C }; // برای تست
 boot();
