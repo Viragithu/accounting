@@ -138,8 +138,8 @@ const chanName = c => ({ in: 'حضوری', site: 'سایت', social: 'اینست
 function saleSheet(pre) {
   sheet('ثبت فروش', (b, close) => {
     const total = moneyField('مبلغ فروش');
-    let mode = 'all';
-    const modeSeg = seg([['all', 'همه پرداخت شد'], ['part', 'بخشی'], ['none', 'نسیه']], 'all', v => { mode = v; sync(); });
+    let mode = pre ? 'none' : 'all';
+    const modeSeg = seg([['all', 'همه پرداخت شد'], ['part', 'بخشی'], ['none', 'نسیه']], mode, v => { mode = v; sync(); });
     const paid = moneyField('چقدر پرداخت کرد؟');
     const acc = selectEl(accOpts(), defAcc('sale', 'a_pos'));
     const accF = field('به کدام حساب رفت؟', acc);
@@ -148,7 +148,6 @@ function saleSheet(pre) {
     const date = dateField('تاریخ'); const note = textIn('یادداشت (اختیاری)');
     const err = errBox();
     function sync() { paid.el.style.display = mode === 'part' ? '' : 'none'; accF.style.display = mode === 'none' ? 'none' : ''; }
-    if (pre) { mode = 'none'; }
     b.append(total.el, field('پرداخت', modeSeg.el), paid.el, accF, cp.el, chan ? field('راه فروش', chan) : '', date.el, field('یادداشت', note), err,
       h('button', {
         class: 'btn', onclick: () => {
@@ -435,13 +434,14 @@ function renderHome(R) {
     h('div', { class: 'kv' }, h('span', null, 'برداشت شخصی این ماه'), h('b', null, num(m.draw)))));
   return el;
 }
+const normQ = s => C.normDigits(s).replace(/ي/g, 'ی').replace(/ك/g, 'ک').replace(/\u200c/g, ' ').trim().toLowerCase();
 function renderCust(R) {
   const el = h('div'); el.append(topBar('مشتری‌ها', 'طلب کل: ' + C.fmtShort(R.receivable)));
   const sInp = h('input', { class: 'search', placeholder: 'جستجو (اسم یا شماره)…', value: search });
   const listBox = h('div');
   const draw = () => {
-    listBox.innerHTML = ''; const q = C.normDigits(search).trim();
-    const arr = S.customers.filter(c => !q || c.name.includes(q) || (c.phone || '').includes(q)).sort((a, b) => (R.cust[b.id].bal - R.cust[a.id].bal) || byName(a, b));
+    listBox.innerHTML = ''; const q = normQ(search);
+    const arr = S.customers.filter(c => !q || normQ(c.name).includes(q) || normQ(c.phone).replace(/\s/g, '').includes(q.replace(/\s/g, ''))).sort((a, b) => (R.cust[b.id].bal - R.cust[a.id].bal) || byName(a, b));
     if (!arr.length) { listBox.append(h('div', { class: 'empty' }, S.customers.length ? 'مشتری پیدا نشد.' : 'هنوز مشتری‌ای نداری. با دکمه‌ی «+ مشتری جدید» اضافه کن؛ می‌توانی بدهی قبلی‌اش را هم بنویسی.')); return; }
     listBox.append(h('div', { class: 'card list' }, arr.map(c => { const bl = R.cust[c.id].bal; const late = bl > 0 && C.diffDays(R.cust[c.id].lastPay || R.cust[c.id].first || today(), today()) >= 30;
       return h('div', { class: 'it', onclick: () => customerSheet(c.id) }, h('div', { class: 'm' }, h('b', null, c.name), h('span', { class: 'sm mut' }, c.phone || c.note || '')), late ? h('span', { class: 'pill warn' }, 'دیر کرده') : '', h('div', null, bl === 0 ? h('span', { class: 'mut' }, '—') : num(Math.abs(bl), bl > 0 ? 'negc' : 'pos')), h('span', { class: 'sm mut' }, bl > 0 ? 'بدهکار' : bl < 0 ? 'طلبکار' : '')); })));
