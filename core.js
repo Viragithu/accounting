@@ -106,18 +106,17 @@
   };
 
   /* ---------- وضعیت اولیه ---------- */
-  C.SHOP_CATS = ['اجاره مغازه', 'برق مغازه', 'شارژ پاساژ', 'حقوق و کارمند', 'حمل و بسته‌بندی', 'تبلیغات', 'سایر مغازه'];
-  C.HOME_CATS = ['کرایه خانه', 'برق خانه', 'گاز خانه', 'آب خانه', 'شارژ و نگهداری ساختمان', 'هزینه‌های منزل', 'تاکسی و رفت‌وآمد', 'سایر شخصی'];
+  // دسته‌های خرج. (داده‌های قدیمی ممکن است دسته‌ی «مغازه» با scope: 'shop' داشته باشند؛ فقط برای سابقه نگه داشته می‌شوند.)
+  C.HOME_CATS = ['خوراک و خرید روزانه', 'کرایه خانه', 'قبض برق', 'قبض گاز', 'قبض آب', 'اینترنت و موبایل', 'شارژ ساختمان', 'رفت‌وآمد', 'درمان', 'پوشاک', 'تفریح', 'سایر'];
   C.newState = () => ({
     v: 1,
     settings: { pin: null, online: false, lastBackup: null, lastAcc: {}, created: C.todayISO() },
     accounts: [
-      { id: 'a_cash', name: 'صندوق نقد', opening: 0 },
-      { id: 'a_pos', name: 'کارتخوان (ملت)', opening: 0 },
-      { id: 'a_mellat', name: 'کارت‌به‌کارت ملت', opening: 0 },
-      { id: 'a_mehr', name: 'کارت‌به‌کارت مهر', opening: 0 },
+      { id: 'a_cash', name: 'پول نقد', opening: 0 },
+      { id: 'a_mellat', name: 'کارت ملت', opening: 0 },
+      { id: 'a_mehr', name: 'کارت مهر', opening: 0 },
     ],
-    cats: C.SHOP_CATS.map(n => ({ n, scope: 'shop' })).concat(C.HOME_CATS.map(n => ({ n, scope: 'home' }))),
+    cats: C.HOME_CATS.map(n => ({ n, scope: 'home' })),
     customers: [], tx: [], cheques: [], debts: [], bills: [], billItems: [],
   });
   C.migrate = s => {
@@ -167,6 +166,7 @@
         case 'cpay': add(t.acc, t.amount); if (cust[t.cust]) { cust[t.cust].bal -= t.amount; touch(t.cust, t.date, true); } break;
         case 'return': if (t.mode === 'credit' && cust[t.cust]) { cust[t.cust].bal -= t.amount; touch(t.cust, t.date, false); } else add(t.acc, -t.amount); break;
         case 'copen': if (cust[t.cust]) { cust[t.cust].bal += t.amount; touch(t.cust, t.date, false); } break;
+        case 'income': add(t.acc, t.amount); break;
         case 'expense': add(t.acc, -t.amount); break;
         case 'purchase': add(t.acc, -(t.cash || 0)); break;
         case 'chq': add(t.acc, -t.amount); break;
@@ -193,42 +193,43 @@
     return { bal, total, cust, receivable, obl, next30, afterNext30: total - next30, month: C.monthStats(S, ym), ym, debtPaid };
   };
 
+  // آمار یک ماه: درآمد، خرج و خرج به تفکیک دسته.
+  // خرید (به جز «دارایی») هر بار که پولش واقعاً پرداخت شد خرج حساب می‌شود: نقد، پاس شدن چک، قسط.
+  // پولی که مشتری‌ها می‌دهند درآمد است. ثبت‌های قدیمی «برگشت کالا» فقط در موجودی حساب‌ها اثر دارند.
   C.monthStats = (S, ym) => {
-    let sales = 0, returns = 0, stock = 0, shopExp = 0, draw = 0, count = 0;
-    const shopCats = {}, homeCats = {};
+    let income = 0, spend = 0, count = 0;
+    const cats = {}, incomes = {};
     const bump = (o, k, v) => { o[k] = (o[k] || 0) + v; };
-    // خرید شخصی: هر بار که پولش واقعاً پرداخت شد (نقد، پاس شدن چک، قسط) برداشت حساب می‌شود
-    const pKind = {}; S.tx.forEach(t => { if (t.t === 'purchase') pKind[t.id] = t; });
-    const personalOf = pid => { const p = pid && pKind[pid]; return p && p.kind === 'personal' ? p : null; };
+    const pById = {}; S.tx.forEach(t => { if (t.t === 'purchase') pById[t.id] = t; });
+    const spendOf = pid => { const p = pid && pById[pid]; return p && p.kind !== 'asset' ? p : null; };
     for (const t of S.tx) {
       if (!t.date || C.ym(t.date) !== ym) continue;
       count++;
-      if (t.t === 'sale') sales += t.total;
-      else if (t.t === 'return') returns += t.amount;
-      else if (t.t === 'expense') { if (t.scope === 'home') { draw += t.amount; bump(homeCats, t.cat, t.amount); } else { shopExp += t.amount; bump(shopCats, t.cat, t.amount); } }
+      if (t.t === 'income') { income += t.amount; bump(incomes, t.title || 'درآمد', t.amount); }
+      else if (t.t === 'sale' && t.paid) { income += t.paid; bump(incomes, 'دریافت از مشتری‌ها', t.paid); }
+      else if (t.t === 'cpay') { income += t.amount; bump(incomes, 'دریافت از مشتری‌ها', t.amount); }
+      else if (t.t === 'expense') { spend += t.amount; bump(cats, t.cat, t.amount); }
       else if (t.t === 'purchase') {
-        const itx = t.interest || 0;
-        if (t.kind === 'stock') stock += t.total;
-        else if (t.kind === 'personal') { if (t.cash) { draw += t.cash; bump(homeCats, t.title || 'خرید شخصی', t.cash); } }
-        if (itx && t.kind !== 'personal') { shopExp += itx; bump(shopCats, 'سود خرید اقساطی', itx); }
+        if (t.kind !== 'asset') { if (t.cash) { spend += t.cash; bump(cats, t.title || 'خرید', t.cash); } }
+        else if (t.interest) { spend += t.interest; bump(cats, 'سود خرید اقساطی', t.interest); }
       }
       else if (t.t === 'chq') {
-        const c = S.cheques.find(x => x.id === t.cheque); const p = personalOf(c && c.purchase);
-        if (p) { draw += t.amount; bump(homeCats, (p.title || 'خرید شخصی') + ' (چک)', t.amount); }
+        const c = S.cheques.find(x => x.id === t.cheque); const p = spendOf(c && c.purchase);
+        if (p) { spend += t.amount; bump(cats, (p.title || 'خرید') + ' (چک)', t.amount); }
       }
       else if (t.t === 'dpay') {
-        const d = S.debts.find(x => x.id === t.debt); const p = personalOf(d && d.purchase);
-        if (p) { draw += t.amount; bump(homeCats, (p.title || 'خرید شخصی') + ' (قسط و سود)', t.amount); }
+        const d = S.debts.find(x => x.id === t.debt); const p = spendOf(d && d.purchase);
+        if (p) { spend += t.amount; bump(cats, (p.title || 'خرید') + ' (قسط و سود)', t.amount); }
       }
     }
-    return { sales, returns, stock, shopExp, draw, count, profit: sales - returns - stock - shopExp, shopCats, homeCats };
+    return { income, spend, net: income - spend, count, cats, incomes };
   };
 
   /* ---------- دستیار ---------- */
   C.advice = (S, today, R) => {
     const out = []; const sh = C.fmtShort;
     const hasData = S.tx.length || S.cheques.length || S.debts.length || S.accounts.some(a => +a.opening);
-    if (!hasData) out.push({ lvl: 'info', text: 'برای شروع، موجودی فعلی حساب‌ها و صندوق را در «تنظیمات» بنویس. بعد هر فروش و هزینه را با یک ضربه ثبت کن.', act: 'settings' });
+    if (!hasData) out.push({ lvl: 'info', text: 'برای شروع، موجودی فعلی حساب‌ها و پول نقدت را در «تنظیمات» بنویس. بعد هر درآمد و خرج را با یک ضربه ثبت کن.', act: 'settings' });
     const over = R.obl.filter(o => o.days < 0);
     over.slice(0, 3).forEach(o => out.push({ lvl: 'bad', text: o.title + ' (' + sh(o.amount) + ') ' + C.toFa(-o.days) + ' روز از سررسیدش گذشته!', act: 'obl' }));
     const week = R.obl.filter(o => o.days >= 0 && o.days <= 7);
@@ -243,7 +244,7 @@
       .filter(x => x.days >= 30).sort((a, b) => b.bal - a.bal).slice(0, 2);
     slow.forEach(x => out.push({ lvl: 'warn', text: x.c.name + ' ' + C.toFa(x.days) + ' روز است پولی نداده؛ مانده ' + sh(x.bal) + '.', act: 'cust', id: x.c.id }));
     const m = R.month;
-    if (m.sales > 0 && m.draw > Math.max(0, m.profit)) out.push({ lvl: 'warn', text: 'این ماه برداشت شخصی‌ات (' + sh(m.draw) + ') از سود ساده‌ی مغازه (' + sh(Math.max(0, m.profit)) + ') بیشتر شده.', act: 'report' });
+    if (m.income > 0 && m.spend > m.income) out.push({ lvl: 'warn', text: 'این ماه خرجت (' + sh(m.spend) + ') از درآمدت (' + sh(m.income) + ') بیشتر شده.', act: 'report' });
     const last = S.settings.lastBackup;
     if (hasData && (!last || C.diffDays(last, today) >= 7)) out.push({ lvl: 'info', text: last ? 'یک هفته است پشتیبان نگرفتی. یک فایل پشتیبان بگیر که اگر گوشی عوض شد چیزی از دست نرود.' : 'هنوز پشتیبان نگرفته‌ای. یک بار از «تنظیمات» بگیر.', act: 'settings' });
     if (!out.length) out.push({ lvl: 'ok', text: 'فعلاً همه‌چیز مرتب است. تعهد نزدیکی نداری.' });
