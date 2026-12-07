@@ -117,13 +117,13 @@
       { id: 'a_mehr', name: 'کارت مهر', opening: 0 },
     ],
     cats: C.HOME_CATS.map(n => ({ n, scope: 'home' })),
-    customers: [], tx: [], cheques: [], debts: [], bills: [], billItems: [],
+    customers: [], tx: [], cheques: [], debts: [], bills: [], billItems: [], notes: [],
   });
   C.migrate = s => {
     const d = C.newState();
     const r = Object.assign(d, s || {});
     r.settings = Object.assign(d.settings, (s && s.settings) || {});
-    ['accounts', 'cats', 'customers', 'tx', 'cheques', 'debts', 'bills', 'billItems'].forEach(k => { if (!Array.isArray(r[k])) r[k] = d[k]; });
+    ['accounts', 'cats', 'customers', 'tx', 'cheques', 'debts', 'bills', 'billItems', 'notes'].forEach(k => { if (!Array.isArray(r[k])) r[k] = d[k]; });
     return r;
   };
 
@@ -249,6 +249,75 @@
     if (hasData && (!last || C.diffDays(last, today) >= 7)) out.push({ lvl: 'info', text: last ? 'یک هفته است پشتیبان نگرفتی. یک فایل پشتیبان بگیر که اگر گوشی عوض شد چیزی از دست نرود.' : 'هنوز پشتیبان نگرفته‌ای. یک بار از «تنظیمات» بگیر.', act: 'settings' });
     if (!out.length) out.push({ lvl: 'ok', text: 'فعلاً همه‌چیز مرتب است. تعهد نزدیکی نداری.' });
     return out;
+  };
+
+  /* ---------- یادداشت‌های هر نفر (مثل برنامه‌ی سناریو) ----------
+     هر یادداشت یک کارت جدا با تاریخ است. خطی مثل «۱. متن» یک مورد لیست است؛ «۱. ✅ متن» یعنی تیک خورده. */
+  C.newNote = (cust, text) => { const now = Date.now(); return { id: C.uid(), cust: cust || '', text: text || '', done: false, created: now, updated: now }; };
+  C.DONE = '✅';
+  const LIST_RE = /^(\s*)([0-9۰-۹]{1,3})([.)\-](?![0-9۰-۹]))[ \t]*(✅[ \t]*)?(.*)$/;
+  const BUL_RE = /^(\s*)([-•*])[ \t]+(.*)$/;
+  C.listLine = line => {
+    const m = LIST_RE.exec(line); if (!m) return null;
+    return { indent: m[1], n: +C.normDigits(m[2]), fa: /[۰-۹]/.test(m[2]), sep: m[3], done: !!m[4], text: m[5] };
+  };
+  const listNum = (n, isFa) => isFa ? C.toFa(n) : String(n);
+  const mkLine = (it, n) => it.indent + listNum(n == null ? it.n : n, it.fa) + it.sep + ' ' + (it.done ? C.DONE + ' ' : '') + it.text;
+  C.listStats = text => {
+    let total = 0, done = 0;
+    for (const l of String(text).split('\n')) { const it = C.listLine(l); if (it && it.text.trim()) { total++; if (it.done) done++; } }
+    return { total, done };
+  };
+  C.toggleDone = (text, i) => {
+    const L = String(text).split('\n'), it = C.listLine(L[i] || ''); if (!it) return text;
+    it.done = !it.done; L[i] = mkLine(it); return L.join('\n');
+  };
+  function renumberFrom(L, i) {
+    const first = C.listLine(L[i] || ''); if (!first) return; let n = first.n;
+    for (let j = i + 1; j < L.length; j++) { const it = C.listLine(L[j]); if (!it) break; n++; if (it.n !== n) { it.fa = first.fa; L[j] = mkLine(it, n); } }
+  }
+  const runStart = (L, i) => { while (i > 0 && C.listLine(L[i - 1])) i--; return i; };
+  C.clearDone = text => {
+    const out = String(text).split('\n').filter(l => { const it = C.listLine(l); return !(it && it.done); });
+    for (let i = 0; i < out.length; i++) if (C.listLine(out[i]) && (i === 0 || !C.listLine(out[i - 1]))) { out[i] = mkLine(C.listLine(out[i]), 1); renumberFrom(out, i); }
+    return out.join('\n');
+  };
+  // Enter داخل لیست: خط بعد خودش شماره می‌گیرد؛ Enter روی مورد خالی لیست را تمام می‌کند. null یعنی Enter معمولی.
+  C.listEnter = (value, caret) => {
+    const ls = value.lastIndexOf('\n', caret - 1) + 1; let le = value.indexOf('\n', caret); if (le < 0) le = value.length;
+    const line = value.slice(ls, le), it = C.listLine(line), bu = it ? null : BUL_RE.exec(line);
+    if (!it && !bu) return null;
+    const pre = value.slice(ls, caret);
+    if (it && !LIST_RE.test(pre) && pre.trim()) return null;
+    if (it ? !it.text.trim() : !bu[3].trim()) return { value: value.slice(0, ls) + value.slice(le), caret: ls };
+    const head = it ? it.indent + listNum(it.n + 1, it.fa) + it.sep + ' ' : bu[1] + bu[2] + ' ';
+    const v = value.slice(0, caret) + '\n' + head + value.slice(caret).replace(/^[ \t]+/, '');
+    const nc = caret + 1 + head.length;
+    if (!it) return { value: v, caret: nc };
+    const L = v.split('\n'), row = v.slice(0, nc).split('\n').length - 1, before = L.slice(0, row + 1).join('\n').length;
+    renumberFrom(L, row);
+    return { value: L.join('\n'), caret: nc + (L.slice(0, row + 1).join('\n').length - before) };
+  };
+  // دکمه‌ی «۱.»: خط‌های انتخاب‌شده (یا خط مکان‌نما) شماره می‌گیرند؛ اگر همه شماره داشتند، شماره برداشته می‌شود
+  C.toggleNumbers = (value, start, end) => {
+    const ls = value.lastIndexOf('\n', start - 1) + 1;
+    let le = value.indexOf('\n', Math.max(end - (end > start && value[end - 1] === '\n' ? 1 : 0), start)); if (le < 0) le = value.length;
+    const L = value.slice(ls, le).split('\n');
+    const all = L.filter(l => l.trim()).every(l => C.listLine(l));
+    const prevL = value.slice(0, ls).split('\n'); prevL.pop();
+    const prev = prevL.length ? C.listLine(prevL[prevL.length - 1]) : null;
+    const isFa = prev ? prev.fa : !/[0-9]/.test(value) || /[۰-۹]/.test(value);
+    let n = prev ? prev.n : 0;
+    const mid = L.map(l => {
+      if (!l.trim()) return l;
+      const it = C.listLine(l);
+      if (all) return it.indent + it.text;
+      n++;
+      return it ? mkLine(Object.assign(it, { fa: isFa }), n) : l.replace(/^(\s*)/, '$1' + listNum(n, isFa) + '. ');
+    }).join('\n');
+    let v = value.slice(0, ls) + mid + value.slice(le);
+    if (!all) { const A = v.split('\n'), row = value.slice(0, ls).split('\n').length - 1 + L.length - 1; renumberFrom(A, runStart(A, row)); v = A.join('\n'); }
+    return { value: v, start: ls, end: ls + mid.length };
   };
 
   /* ---------- کمک‌های داده ---------- */

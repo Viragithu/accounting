@@ -36,13 +36,29 @@ function toast(msg, undo, label, ms) {
   if (undo) el.append(h('button', { onclick: () => { undo(); el.classList.remove('on'); } }, label || 'برگشت'));
   el.classList.add('on'); clearTimeout(tt); tt = setTimeout(() => el.classList.remove('on'), ms || (undo ? 7000 : 2600));
 }
+let openSheetSavers = [];
 function sheet(title, build) {
   const body = h('div'); $('#toast').classList.remove('on');
+  let closed = false, onClose = null;
+  const vv = window.visualViewport;
+  // وقتی کیبورد آیفون باز است، پنجره بالای کیبورد بماند
+  const fit = () => { if (!vv) return; ov.style.top = vv.offsetTop + 'px'; ov.style.height = vv.height + 'px'; ov.style.bottom = 'auto'; };
+  function close() {
+    if (closed) return; closed = true;
+    if (onClose) { onClose(); openSheetSavers = openSheetSavers.filter(f => f !== onClose); }
+    ov.style.pointerEvents = 'none';
+    if (vv) { vv.removeEventListener('resize', fit); vv.removeEventListener('scroll', fit); }
+    ov.classList.remove('open'); setTimeout(() => ov.remove(), 220);
+  }
   const ov = h('div', { class: 'ov', onclick: e => { if (e.target === ov) close(); } },
     h('div', { class: 'sheet' }, h('div', { class: 'sh-head' }, h('b', null, title), h('button', { class: 'x', onclick: () => close() }, '✕')), body));
-  function close() { ov.classList.remove('open'); setTimeout(() => ov.remove(), 220); }
-  $('#sheets').append(ov); requestAnimationFrame(() => ov.classList.add('open'));
-  build(body, close); return close;
+  $('#sheets').append(ov);
+  // build می‌تواند تابعی برگرداند که موقع بسته شدن (به هر شکلی) یا رفتن برنامه به پس‌زمینه اجرا شود
+  const r = build(body, close);
+  if (typeof r === 'function') { onClose = r; openSheetSavers.push(r); }
+  if (vv) { vv.addEventListener('resize', fit); vv.addEventListener('scroll', fit); fit(); }
+  requestAnimationFrame(() => ov.classList.add('open'));
+  return close;
 }
 const field = (label, ...kids) => h('div', { class: 'field' }, label ? h('label', null, label) : null, ...kids);
 function moneyField(label, init, on) {
@@ -320,16 +336,107 @@ function customerSheet(id) {
   const c = S.customers.find(x => x.id === id); if (!c) return;
   sheet(c.name, (b, close) => {
     const R = C.compute(S, today()); const bal = R.cust[c.id].bal;
-    b.append(h('div', { class: 'card' }, h('div', { class: 'mut sm' }, bal >= 0 ? 'بدهکار است' : 'طلبکار است (پیش‌پرداخت)'), h('div', { style: 'font-size:28px;font-weight:800' }, num(Math.abs(bal), bal > 0 ? 'negc' : 'pos'), ' ', h('small', { class: 'mut' }, 'تومان')), c.phone ? h('div', { class: 'sm mut' }, c.phone) : '', c.note ? h('div', { class: 'sm' }, c.note) : ''),
+    b.append(h('div', { class: 'card' }, h('div', { class: 'mut sm' }, bal > 0 ? 'بدهکار است' : bal < 0 ? 'طلبکار است (پیش‌پرداخت)' : 'حسابش صاف است'), h('div', { style: 'font-size:28px;font-weight:800' }, num(Math.abs(bal), bal > 0 ? 'negc' : 'pos'), ' ', h('small', { class: 'mut' }, 'تومان')), c.phone ? h('div', { class: 'sm mut' }, c.phone) : '', c.note ? h('div', { class: 'sm' }, c.note) : ''),
       h('div', { class: 'btns', style: 'margin-bottom:10px' }, h('button', { class: 'btn', onclick: () => { close(); saleSheet(c.id); } }, 'نسیه داد / جنس برد'), h('button', { class: 'btn sec', onclick: () => { close(); cpaySheet(c.id); } }, 'پول داد')),
       h('div', { class: 'btns', style: 'margin-bottom:12px' },
         c.phone ? h('a', { class: 'btn sec sm', style: 'text-align:center;text-decoration:none', href: 'tel:' + c.phone }, 'تماس') : '',
         c.phone ? h('a', { class: 'btn sec sm', style: 'text-align:center;text-decoration:none', target: '_blank', rel: 'noopener', href: 'https://wa.me/' + intlPhone(c.phone) + '?text=' + encodeURIComponent(statement(c, R)) }, 'واتساپ (صورت‌حساب)') : '',
         h('button', { class: 'btn sec sm', onclick: () => { const s = statement(c, R); if (navigator.share) navigator.share({ text: s }).catch(() => { }); else { navigator.clipboard && navigator.clipboard.writeText(s); toast('صورت‌حساب کپی شد'); } } }, 'ارسال'),
         h('button', { class: 'btn sec sm', onclick: () => { close(); customerForm(c); } }, 'ویرایش')));
+    b.append(notesBox(c));
     const rows = S.tx.filter(t => t.cust === c.id).sort((a, b) => a.date < b.date ? 1 : -1);
     b.append(h('h2', null, 'ریز حساب'), rows.length ? h('div', { class: 'card list' }, rows.slice(0, 40).map(t => { const i = txInfo(t), e = custEffect(t); return h('div', { class: 'it' }, h('div', { class: 'm' }, h('b', null, i.title), h('span', { class: 'sm mut' }, C.fmtDate(t.date) + (i.sub ? ' • ' + i.sub : ''))), h('div', null, num(e, e > 0 ? 'negc' : e < 0 ? 'pos' : ''))); })) : h('div', { class: 'empty' }, 'هنوز حرکتی ثبت نشده.'));
     b.append(h('div', { class: 'sm mut' }, 'قرمز = اضافه شدن به بدهی، سبز = کم شدن از بدهی.'));
+  });
+}
+
+/* ---------- یادداشت‌های هر نفر: هر کدام یک کارت جدا با تاریخ ---------- */
+function setTa(ta, value, a, b) { ta.value = value; ta.setSelectionRange(a, b); ta.dispatchEvent(new Event('input', { bubbles: true })); }
+function autoGrow(ta) {
+  const f = () => {
+    const sc = ta.closest('.sheet'), sy = sc ? sc.scrollTop : 0;
+    ta.style.height = 'auto'; ta.style.height = (ta.scrollHeight + 3) + 'px';
+    if (sc && sc.scrollTop !== sy) sc.scrollTop = sy;
+  };
+  ta.addEventListener('input', f); requestAnimationFrame(f);
+  // Enter داخل لیست شماره‌دار: خط بعد خودش شماره می‌گیرد
+  ta.addEventListener('keydown', e => {
+    if (e.key !== 'Enter' || e.shiftKey || e.isComposing || ta.selectionStart !== ta.selectionEnd) return;
+    const r = C.listEnter(ta.value, ta.selectionStart); if (!r) return;
+    e.preventDefault(); setTa(ta, r.value, r.caret, r.caret);
+  });
+  return ta;
+}
+function listTools(ta) {
+  const clr = h('button', { type: 'button', class: 'chip', onmousedown: e => e.preventDefault(), onclick: () => {
+    const before = ta.value; setTa(ta, C.clearDone(ta.value), 0, 0);
+    toast('تیک‌خورده‌ها پاک شدن', () => setTa(ta, before, 0, 0));
+  } }, '🧹 پاک کردن تیک‌خورده‌ها');
+  const sync = () => { clr.style.display = C.listStats(ta.value).done ? '' : 'none'; };
+  ta.addEventListener('input', sync); sync();
+  return h('div', { class: 'chips ltools' },
+    h('button', { type: 'button', class: 'chip', onmousedown: e => e.preventDefault(), onclick: () => {
+      const r = C.toggleNumbers(ta.value, ta.selectionStart, ta.selectionEnd); setTa(ta, r.value, r.end, r.end); ta.focus();
+    } }, '۱. شماره‌گذاری'), clr);
+}
+const tickInfo = text => { const st = C.listStats(text); return st.total ? ' · ☑ ' + C.toFa(st.done) + ' از ' + C.toFa(st.total) : ''; };
+function noteDate(ts) {
+  const d = new Date(ts), iso = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+  return C.fmtDate(iso) + ' · ساعت ' + C.toFa(String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0'));
+}
+// متن کارت: خط‌های شماره‌دار با تیک؛ ضربه روی تیک یادداشت را باز نمی‌کند
+function noteBody(n, redraw) {
+  if (!C.listStats(n.text).total) return h('div', { class: 'ntext' }, n.text);
+  const box = h('div', { class: 'nlist' });
+  n.text.split('\n').forEach((l, i) => {
+    const it = C.listLine(l);
+    if (!it || !it.text.trim()) { if (l.trim()) box.append(h('div', { class: 'nline' }, l)); return; }
+    box.append(h('div', { class: 'nrow' + (it.done ? ' done' : '') },
+      h('button', { class: 'ckbox', onclick: e => { e.stopPropagation(); n.text = C.toggleDone(n.text, i); n.updated = Date.now(); save(); redraw(); } }, it.done ? '✓' : ''),
+      h('span', { class: 'nnum' }, (it.fa ? C.toFa(it.n) : it.n) + it.sep),
+      h('span', { class: 'ntx' }, it.text)));
+  });
+  return box;
+}
+const custNotes = id => S.notes.filter(n => n.cust === id);
+// بخش یادداشت‌ها در صفحه‌ی هر نفر؛ کارت‌های انجام‌شده پایین، بقیه جدیدترین بالا
+function notesBox(c) {
+  const box = h('div');
+  const draw = () => {
+    box.innerHTML = '';
+    const list = custNotes(c.id).sort((a, b) => b.created - a.created);
+    const num = new Map(); list.slice().reverse().forEach((n, i) => num.set(n, i + 1));
+    box.append(h('div', { class: 'nhead2' }, h('h2', null, 'یادداشت‌ها' + (list.length ? ' ' + C.toFa(list.length) : '')), h('button', { class: 'btn sm', onclick: () => noteSheet(c, null, draw) }, '+ یادداشت')));
+    if (!list.length) { box.append(h('div', { class: 'empty', style: 'padding:14px 10px' }, 'هر چی خواستی یادت بمونه اینجا بنویس: چی خرید، چی فروختی، قیمتی که گفتید، کارهایی که مونده…')); return; }
+    list.filter(n => !n.done).concat(list.filter(n => n.done)).forEach(n => box.append(h('div', { class: 'ncard' + (n.done ? ' cdone' : ''), onclick: () => noteSheet(c, n, draw) },
+      h('div', { class: 'nhead' }, h('span', { class: 'cnum' }, C.toFa(num.get(n))),
+        h('span', { class: 'ndate' }, noteDate(n.created) + (n.updated - n.created > 60000 ? ' · ویرایش شده' : '') + tickInfo(n.text)),
+        h('button', { class: 'ckbox ctick', onclick: e => { e.stopPropagation(); n.done = !n.done; n.updated = Date.now(); save(); draw(); render(); toast(n.done ? 'انجام شد ✓ رفت پایین' : 'تیک برداشته شد'); } }, n.done ? '✓' : '')),
+      noteBody(n, draw))));
+  };
+  draw(); return box;
+}
+function noteSheet(c, n, after) {
+  sheet(n ? 'یادداشت ' + c.name : 'یادداشت تازه برای ' + c.name, (b, close) => {
+    const ta = autoGrow(h('textarea', { rows: 6, placeholder: 'بنویس…\nبرای لیست تیک‌دار، خط را با «۱.» شروع کن.' }));
+    ta.value = n ? n.text : '';
+    let note = n, gone = false;
+    // متن همیشه نگه داشته می‌شود: با دکمه‌ی ذخیره، با بستن، یا وقتی برنامه به پس‌زمینه می‌رود
+    const persist = () => {
+      const t = ta.value.trim(); if (gone || !t) return false;
+      if (!note) { note = C.newNote(c.id, t); S.notes.push(note); return true; }
+      if (t !== note.text) { note.text = t; note.updated = Date.now(); return true; }
+      return false;
+    };
+    b.append(listTools(ta), ta, h('div', { style: 'height:10px' }), h('button', { class: 'btn', onclick: () => { if (!ta.value.trim()) { ta.focus(); return; } close(); } }, 'ذخیره'));
+    if (n) b.append(h('div', { class: 'btns', style: 'margin-top:8px' },
+      h('button', { class: 'btn sec', onclick: async () => { try { await navigator.clipboard.writeText(ta.value); toast('کپی شد'); } catch (e) { toast('کپی نشد'); } } }, 'کپی'),
+      h('button', { class: 'btn sec', style: 'color:var(--bad)', onclick: () => {
+        gone = true; const i = S.notes.indexOf(n); if (i >= 0) S.notes.splice(i, 1); save(); close(); after(); render();
+        toast('یادداشت حذف شد', () => { if (!S.notes.includes(n)) S.notes.splice(Math.min(i, S.notes.length), 0, n); save(); after(); render(); });
+      } }, 'حذف')));
+    else setTimeout(() => ta.focus(), 250);
+    return bg => { const ch = persist(); if (ch) save(); if (!bg) { after(); render(); if (ch) toast(n ? 'ذخیره شد' : 'یادداشت ذخیره شد'); } };
   });
 }
 
@@ -433,14 +540,14 @@ function renderHome(R) {
 const normQ = s => C.normDigits(s).replace(/ي/g, 'ی').replace(/ك/g, 'ک').replace(/\u200c/g, ' ').trim().toLowerCase();
 function renderCust(R) {
   const el = h('div'); el.append(topBar('مشتری‌ها', 'طلب کل: ' + C.fmtShort(R.receivable)));
-  const sInp = h('input', { class: 'search', placeholder: 'جستجو (اسم یا شماره)…', value: search });
+  const sInp = h('input', { class: 'search', placeholder: 'جستجو (اسم، شماره یا متن یادداشت)…', value: search });
   const listBox = h('div');
   const draw = () => {
     listBox.innerHTML = ''; const q = normQ(search);
-    const arr = S.customers.filter(c => !q || normQ(c.name).includes(q) || normQ(c.phone).replace(/\s/g, '').includes(q.replace(/\s/g, ''))).sort((a, b) => (R.cust[b.id].bal - R.cust[a.id].bal) || byName(a, b));
+    const arr = S.customers.filter(c => !q || normQ(c.name).includes(q) || normQ(c.phone).replace(/\s/g, '').includes(q.replace(/\s/g, '')) || custNotes(c.id).some(n => normQ(n.text).includes(q))).sort((a, b) => (R.cust[b.id].bal - R.cust[a.id].bal) || byName(a, b));
     if (!arr.length) { listBox.append(h('div', { class: 'empty' }, S.customers.length ? 'مشتری پیدا نشد.' : 'هنوز مشتری‌ای نداری. با دکمه‌ی «+ مشتری جدید» اضافه کن؛ می‌توانی بدهی قبلی‌اش را هم بنویسی.')); return; }
     listBox.append(h('div', { class: 'card list' }, arr.map(c => { const bl = R.cust[c.id].bal; const late = bl > 0 && C.diffDays(R.cust[c.id].lastPay || R.cust[c.id].first || today(), today()) >= 30;
-      return h('div', { class: 'it', onclick: () => customerSheet(c.id) }, h('div', { class: 'm' }, h('b', null, c.name), h('span', { class: 'sm mut' }, c.phone || c.note || '')), late ? h('span', { class: 'pill warn' }, 'دیر کرده') : '', h('div', null, bl === 0 ? h('span', { class: 'mut' }, '—') : num(Math.abs(bl), bl > 0 ? 'negc' : 'pos')), h('span', { class: 'sm mut' }, bl > 0 ? 'بدهکار' : bl < 0 ? 'طلبکار' : '')); })));
+      return h('div', { class: 'it', onclick: () => customerSheet(c.id) }, h('div', { class: 'm' }, h('b', null, c.name), h('span', { class: 'sm mut' }, (() => { const nn = custNotes(c.id), open = nn.filter(n => !n.done).length; return [nn.length ? '📝 ' + C.toFa(nn.length) + ' یادداشت' + (open && open < nn.length ? ' (' + C.toFa(open) + ' باز)' : '') : '', c.phone || c.note || ''].filter(Boolean).join(' • '); })())), late ? h('span', { class: 'pill warn' }, 'دیر کرده') : '', h('div', null, bl === 0 ? h('span', { class: 'mut' }, '—') : num(Math.abs(bl), bl > 0 ? 'negc' : 'pos')), h('span', { class: 'sm mut' }, bl > 0 ? 'بدهکار' : bl < 0 ? 'طلبکار' : '')); })));
   };
   sInp.addEventListener('input', () => { search = sInp.value; draw(); });
   el.append(h('div', { class: 'btns', style: 'margin-bottom:10px' }, h('button', { class: 'btn', onclick: () => customerForm() }, '+ مشتری جدید')), sInp, listBox); draw(); return el;
@@ -529,7 +636,7 @@ function showLock() {
   sleep0(() => inp.focus());
 }
 let hiddenAt = 0;
-document.addEventListener('visibilitychange', () => { if (document.hidden) hiddenAt = Date.now(); else if (S && S.settings.pin && hiddenAt && Date.now() - hiddenAt > 60000) showLock(); });
+document.addEventListener('visibilitychange', () => { if (document.hidden) { hiddenAt = Date.now(); openSheetSavers.forEach(f => f(true)); } else if (S && S.settings.pin && hiddenAt && Date.now() - hiddenAt > 60000) showLock(); });
 
 /* ---------- نمایش اصلی ---------- */
 const ICONS = {
