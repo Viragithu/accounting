@@ -4,6 +4,7 @@ const C = window.Core;
 const $ = s => document.querySelector(s);
 const KEY = 'accounting_v1';
 let S, tab = 'home', repYM = C.ym(C.todayISO()), search = '';
+let custF = ''; // فیلتر سریع مشتری‌ها
 const RF = { q: '', type: '', all: false, n: 40 }; // جستجو و فیلتر ثبت‌ها در گزارش
 const today = () => C.todayISO();
 
@@ -670,15 +671,25 @@ function renderCust(R) {
   const el = h('div'); el.append(topBar('مشتری‌ها', 'طلب کل: ' + C.fmtShort(R.receivable)));
   const sInp = h('input', { class: 'search', placeholder: 'جستجو (اسم، شماره یا متن یادداشت)…', value: search });
   const listBox = h('div');
+  // دیرکرده: بدهکار و ۳۰ روز است پولی نداده؛ قول: موعد قولش امروز/فردا یا گذشته
+  const isLate = c => { const r = R.cust[c.id]; return r.bal > 0 && C.diffDays(r.lastPay || r.first || today(), today()) >= 30; };
+  const promDue = new Set(C.promises(S, today(), R).filter(x => x.days <= 1).map(x => x.cust.id));
+  const CUST_F = [['', 'همه', () => true], ['owe', 'بدهکار', c => R.cust[c.id].bal > 0], ['late', 'دیرکرده', isLate], ['prom', 'سررسید قول', c => promDue.has(c.id)], ['cred', 'طلبکار', c => R.cust[c.id].bal < 0], ['zero', 'حساب صاف', c => R.cust[c.id].bal === 0]];
+  const chips = h('div', { class: 'chips', style: 'flex-wrap:wrap;margin:0 0 10px' });
+  const drawChips = () => {
+    chips.innerHTML = '';
+    CUST_F.forEach(([k, l, f]) => { const n = S.customers.filter(f).length; if (k && !n && custF !== k) return;
+      chips.append(h('button', { class: 'chip' + (custF === k ? ' on' : ''), onclick: () => { custF = custF === k ? '' : k; drawChips(); draw(); } }, l + (k ? ' ' + C.toFa(n) : ''))); });
+  };
   const draw = () => {
     listBox.innerHTML = ''; const q = normQ(search);
-    const arr = S.customers.filter(c => !q || normQ(c.name).includes(q) || normQ(c.phone).replace(/\s/g, '').includes(q.replace(/\s/g, '')) || custNotes(c.id).some(n => normQ(n.text).includes(q))).sort((a, b) => (R.cust[b.id].bal - R.cust[a.id].bal) || byName(a, b));
-    if (!arr.length) { listBox.append(h('div', { class: 'empty' }, S.customers.length ? 'مشتری پیدا نشد.' : 'هنوز مشتری‌ای نداری. با دکمه‌ی «+ مشتری جدید» اضافه کن؛ می‌توانی بدهی قبلی‌اش را هم بنویسی.')); return; }
+    const arr = S.customers.filter(c => (!custF || CUST_F.find(f => f[0] === custF)[2](c)) && (!q || normQ(c.name).includes(q) || normQ(c.phone).replace(/\s/g, '').includes(q.replace(/\s/g, '')) || custNotes(c.id).some(n => normQ(n.text).includes(q)))).sort((a, b) => (R.cust[b.id].bal - R.cust[a.id].bal) || byName(a, b));
+    if (!arr.length) { listBox.append(h('div', { class: 'empty' }, S.customers.length ? custF ? 'در این دسته مشتری‌ای نیست.' : 'مشتری پیدا نشد.' : 'هنوز مشتری‌ای نداری. با دکمه‌ی «+ مشتری جدید» اضافه کن؛ می‌توانی بدهی قبلی‌اش را هم بنویسی.')); return; }
     listBox.append(h('div', { class: 'card list' }, arr.map(c => { const bl = R.cust[c.id].bal; const late = bl > 0 && C.diffDays(R.cust[c.id].lastPay || R.cust[c.id].first || today(), today()) >= 30;
-      return h('div', { class: 'it', onclick: () => customerSheet(c.id) }, h('div', { class: 'm' }, h('b', null, c.name), h('span', { class: 'sm mut' }, (() => { const nn = custNotes(c.id), open = nn.filter(n => !n.done).length; return [nn.length ? '📝 ' + C.toFa(nn.length) + ' یادداشت' + (open && open < nn.length ? ' (' + C.toFa(open) + ' باز)' : '') : '', c.phone || c.note || ''].filter(Boolean).join(' • '); })())), late ? h('span', { class: 'pill warn' }, 'دیر کرده') : '', h('div', null, bl === 0 ? h('span', { class: 'mut' }, '—') : num(Math.abs(bl), bl > 0 ? 'negc' : 'pos')), h('span', { class: 'sm mut' }, bl > 0 ? 'بدهکار' : bl < 0 ? 'طلبکار' : '')); })));
+      return h('div', { class: 'it', onclick: () => customerSheet(c.id) }, h('div', { class: 'm' }, h('b', null, c.name), h('span', { class: 'sm mut' }, (() => { const nn = custNotes(c.id), open = nn.filter(n => !n.done).length; return [nn.length ? '📝 ' + C.toFa(nn.length) + ' یادداشت' + (open && open < nn.length ? ' (' + C.toFa(open) + ' باز)' : '') : '', c.phone || c.note || ''].filter(Boolean).join(' • '); })())), promDue.has(c.id) ? h('span', { class: 'pill bad' }, 'قول') : late ? h('span', { class: 'pill warn' }, 'دیر کرده') : '', h('div', null, bl === 0 ? h('span', { class: 'mut' }, '—') : num(Math.abs(bl), bl > 0 ? 'negc' : 'pos')), h('span', { class: 'sm mut' }, bl > 0 ? 'بدهکار' : bl < 0 ? 'طلبکار' : '')); })));
   };
   sInp.addEventListener('input', () => { search = sInp.value; draw(); });
-  el.append(h('div', { class: 'btns', style: 'margin-bottom:10px' }, h('button', { class: 'btn', onclick: () => customerForm() }, '+ مشتری جدید')), sInp, listBox); draw(); return el;
+  el.append(h('div', { class: 'btns', style: 'margin-bottom:10px' }, h('button', { class: 'btn', onclick: () => customerForm() }, '+ مشتری جدید')), sInp, S.customers.length ? chips : '', listBox); drawChips(); draw(); return el;
 }
 function renderObl(R) {
   const el = h('div'); el.append(topBar('تعهدات', 'چک، بدهی و قبض‌ها'));
