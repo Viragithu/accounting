@@ -374,25 +374,46 @@ function customerSheet(id) {
     b.append(h('div', { class: 'sm mut' }, 'قرمز = اضافه شدن به بدهی، سبز = کم شدن از بدهی. برای ویرایش یا حذف، روی هر ردیف بزن.'));
   });
 }
-// ویرایش یک ثبت از ریز حساب مشتری (مبلغ، پرداختی، حساب، تاریخ، یادداشت) یا حذف آن
-function custTxSheet(t, c) {
-  const back = () => customerSheet(c.id);
-  sheet(txInfo(t).title, (b, close) => {
-    const isSale = t.t === 'sale', hasAcc = t.t === 'sale' || t.t === 'cpay' || (t.t === 'return' && t.mode !== 'credit');
-    const amt = moneyField(isSale ? 'مبلغ کل' : t.t === 'cpay' ? 'مبلغی که داد' : t.t === 'copen' ? 'بدهی قبلی' : 'مبلغ', isSale ? t.total : t.amount);
+// ویرایش هر ثبت (مبلغ، حساب، تاریخ، یادداشت و…) یا حذف آن. back: بعد از بستن کجا برگردد
+function custTxSheet(t, c) { txSheet(t, () => customerSheet(c.id)); }
+function txSheet(t, back) {
+  back = back || (() => { });
+  sheet('ویرایش: ' + txInfo(t).title, (b, close) => {
+    const k = t.t, err = errBox(), date = dateField('تاریخ', t.date), note = textIn('یادداشت (اختیاری)', t.note);
+    const isSale = k === 'sale', fixedAmt = k === 'chq' || k === 'purchase';
+    const amtLabel = { sale: 'مبلغ کل', cpay: 'مبلغی که داد', copen: 'بدهی قبلی', income: 'مبلغ', expense: 'مبلغ', transfer: 'مبلغ', dpay: 'مبلغ پرداخت', return: 'مبلغ' }[k] || 'مبلغ';
+    const amt = fixedAmt ? null : moneyField(amtLabel, isSale ? t.total : t.amount);
     const paid = isSale ? moneyField('چقدرش را همان موقع داد؟ (اگر همه نسیه بود خالی بگذار)', t.paid || 0) : null;
+    const accKey = ['sale', 'cpay', 'income', 'expense', 'chq', 'dpay'].includes(k) || (k === 'return' && t.mode !== 'credit') || (k === 'purchase' && t.cash) ? 'acc' : null;
     const acc = selectEl(accOpts(), t.acc || S.accounts[0].id);
-    const date = dateField('تاریخ', t.date); const note = textIn('یادداشت (اختیاری)', t.note); const err = errBox();
-    b.append(amt.el, paid ? paid.el : '', hasAcc ? field('پول به کدام حساب رفت؟', acc) : '', date.el, t.t !== 'copen' ? field('یادداشت', note) : '', err,
+    const from = k === 'transfer' ? selectEl(accOpts(), t.from) : null, to = k === 'transfer' ? selectEl(accOpts(), t.to) : null;
+    const title = k === 'income' || k === 'purchase' ? textIn(k === 'income' ? 'از کجا؟' : 'چی خریدی؟', t.title) : null;
+    let cat = null;
+    if (k === 'expense') { const cs = myCats().map(x => x.n); if (t.cat && !cs.includes(t.cat)) cs.unshift(t.cat); cat = h('select', null, cs.map(n => h('option', { value: n, selected: n === t.cat }, n))); }
+    const kind = k === 'purchase' ? seg([['personal', 'خرج'], ['asset', 'دارایی / پیش‌پرداخت']], t.kind === 'asset' ? 'asset' : 'personal') : null;
+    const accLabel = ['sale', 'cpay', 'income'].includes(k) ? 'پول به کدام حساب رفت؟' : 'از کدام حساب؟';
+    b.append(
+      title ? field('عنوان', title) : '', kind ? field('نوع خرید', kind.el) : '',
+      amt ? amt.el : '', paid ? paid.el : '', cat ? field('برای چی؟', cat) : '',
+      accKey ? field(accLabel, acc) : '', from ? field('از', from) : '', to ? field('به', to) : '',
+      date.el, ['sale', 'cpay', 'income', 'expense'].includes(k) ? field('یادداشت', note) : '',
+      fixedAmt ? h('div', { class: 'sm mut', style: 'margin-bottom:10px' }, k === 'purchase' ? 'مبلغ خرید، چک‌ها و قسط‌هایش اینجا عوض نمی‌شود. اگر مبلغ اشتباه است، این خرید را حذف و دوباره ثبت کن.' : 'مبلغ چک از خود چک می‌آید؛ برای عوض کردنش چک را در «تعهدات» ویرایش کن.') : '',
+      err,
       h('button', {
         class: 'btn', onclick: () => {
-          const a = amt.get(), d = date.get(), p = paid ? paid.get() : 0; err.textContent = '';
-          if (!a) { err.textContent = 'مبلغ را بنویس.'; return; }
+          const a = amt ? amt.get() : 0, d = date.get(), p = paid ? paid.get() : 0; err.textContent = '';
+          if (amt && !a) { err.textContent = 'مبلغ را بنویس.'; return; }
           if (!d) { err.textContent = 'تاریخ درست نیست.'; return; }
           if (isSale && (p < 0 || p > a)) { err.textContent = 'پرداختی نباید از مبلغ کل بیشتر باشد.'; return; }
-          if (isSale) { t.total = a; t.paid = p; } else t.amount = a;
-          if (hasAcc) t.acc = acc.value;
-          t.date = d; if (t.t !== 'copen') t.note = note.value.trim();
+          if (from && from.value === to.value) { err.textContent = 'مبدأ و مقصد یکی است.'; return; }
+          if (isSale) { t.total = a; t.paid = p; } else if (amt) t.amount = a;
+          if (accKey) t.acc = acc.value;
+          if (from) { t.from = from.value; t.to = to.value; }
+          if (title) t.title = title.value.trim() || (k === 'purchase' ? 'خرید' : '');
+          if (cat) { t.cat = cat.value; const cc = S.cats.find(x => x.n === cat.value); if (cc) t.scope = cc.scope; }
+          if (kind) t.kind = kind.get();
+          if (k === 'expense' && t.billItem) { const bi = S.billItems.find(x => x.id === t.billItem); if (bi) bi.amount = a; }
+          t.date = d; if (['sale', 'cpay', 'income', 'expense'].includes(k)) t.note = note.value.trim();
           save(); close(); render(); back(); toast('ذخیره شد');
         },
       }, 'ذخیره'),
@@ -400,9 +421,10 @@ function custTxSheet(t, c) {
       h('div', { class: 'btns' },
         h('button', { class: 'btn sec', onclick: () => { close(); back(); } }, 'برگشت'),
         h('button', { class: 'btn sec', style: 'color:var(--bad)', onclick: () => {
-          if (!confirm('این ثبت حذف شود؟')) return;
-          const i = S.tx.indexOf(t); close(); deleteTx(t.id); back();
-          toast('حذف شد', () => { if (!S.tx.includes(t)) S.tx.splice(Math.min(i, S.tx.length), 0, t); save(); render(); });
+          if (!confirm(k === 'purchase' ? 'این خرید حذف شود؟ (چک‌ها و قسط‌هایش هم پاک می‌شود)' : 'این ثبت حذف شود؟')) return;
+          const snap = JSON.stringify({ tx: S.tx, cheques: S.cheques, debts: S.debts, billItems: S.billItems });
+          close(); deleteTx(t.id); back();
+          toast('حذف شد', () => { Object.assign(S, JSON.parse(snap)); save(); render(); });
         } }, 'حذف')));
   });
 }
@@ -636,7 +658,7 @@ function renderReport(R) {
   el.append(cl('خرج‌ها به تفکیک', m.cats), cl('درآمدها', m.incomes));
   el.append(h('h2', null, 'حساب‌ها'), h('div', { class: 'card' }, S.accounts.map(a => h('div', { class: 'kv' }, h('span', null, a.name), h('b', null, num(R.bal[a.id], R.bal[a.id] < 0 ? 'negc' : ''))))));
   const rec = S.tx.slice().sort((a, b) => a.date < b.date ? 1 : a.date > b.date ? -1 : 0).slice(0, 40);
-  el.append(h('h2', null, 'آخرین ثبت‌ها'), rec.length ? h('div', { class: 'card list' }, rec.map(t => { const i = txInfo(t); return h('div', { class: 'it' }, h('span', null, i.ic), h('div', { class: 'm' }, h('b', null, i.title), h('span', { class: 'sm mut' }, C.fmtDate(t.date) + (i.sub ? ' • ' + i.sub : ''))), num(i.amt, i.sg === '+' ? 'pos' : i.sg === '-' ? 'negc' : ''), h('button', { class: 'x', title: 'حذف', onclick: () => { if (confirm('این ثبت حذف شود؟')) deleteTx(t.id); } }, '✕')); })) : h('div', { class: 'empty' }, 'هنوز چیزی ثبت نشده.'));
+  el.append(h('h2', null, 'آخرین ثبت‌ها'), h('div', { class: 'sm mut', style: 'margin:-4px 2px 8px' }, 'برای ویرایش روی هر ردیف بزن.'), rec.length ? h('div', { class: 'card list' }, rec.map(t => { const i = txInfo(t); return h('div', { class: 'it', style: 'cursor:pointer', onclick: () => txSheet(t) }, h('span', null, i.ic), h('div', { class: 'm' }, h('b', null, i.title), h('span', { class: 'sm mut' }, C.fmtDate(t.date) + (i.sub ? ' • ' + i.sub : ''))), num(i.amt, i.sg === '+' ? 'pos' : i.sg === '-' ? 'negc' : ''), h('button', { class: 'x', title: 'حذف', onclick: e => { e.stopPropagation(); if (confirm('این ثبت حذف شود؟')) deleteTx(t.id); } }, '✕')); })) : h('div', { class: 'empty' }, 'هنوز چیزی ثبت نشده.'));
   el.append(h('div', { class: 'btns', style: 'margin-top:10px' }, h('button', { class: 'btn sec', onclick: exportCSV }, 'خروجی جدول (CSV برای Excel)')));
   return el;
 }
