@@ -245,8 +245,7 @@
     slow.forEach(x => out.push({ lvl: 'warn', text: x.c.name + ' ' + C.toFa(x.days) + ' روز است پولی نداده؛ مانده ' + sh(x.bal) + '.', act: 'cust', id: x.c.id }));
     const m = R.month;
     if (m.income > 0 && m.spend > m.income) out.push({ lvl: 'warn', text: 'این ماه خرجت (' + sh(m.spend) + ') از درآمدت (' + sh(m.income) + ') بیشتر شده.', act: 'report' });
-    const last = S.settings.lastBackup;
-    if (hasData && (!last || C.diffDays(last, today) >= 7)) out.push({ lvl: 'info', text: last ? 'یک هفته است پشتیبان نگرفتی. یک فایل پشتیبان بگیر که اگر گوشی عوض شد چیزی از دست نرود.' : 'هنوز پشتیبان نگرفته‌ای. یک بار از «تنظیمات» بگیر.', act: 'settings' });
+    // یادآوری پشتیبان حالا بنر جدای صفحه‌ی خانه است
     if (!out.length) out.push({ lvl: 'ok', text: 'فعلاً همه‌چیز مرتب است. تعهد نزدیکی نداری.' });
     return out;
   };

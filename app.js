@@ -11,7 +11,8 @@ function load() {
   try { const r = localStorage.getItem(KEY); if (r) return C.migrate(JSON.parse(r)); } catch (e) { /* ignore */ }
   return C.newState();
 }
-function save() {
+function save(quiet) {
+  if (!quiet) S.settings.editedAt = Date.now(); // برای یادآوری پشتیبان: آخرین تغییر
   try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { toast('ذخیره نشد! حافظه‌ی مرورگر پر است یا بسته شده.'); }
 }
 
@@ -583,6 +584,8 @@ function renderHome(R) {
     , h('div', { class: 'grid' },
       [['buy', '🧾', 'خرج', () => expenseSheet()], ['sale', '＋', 'درآمد', incomeSheet], ['', '🛒', 'خرید', purchaseSheet], ['', '📒', 'نسیه', () => saleSheet()], ['pay', '⇣', 'دریافت از مشتری', () => cpaySheet()], ['', '⇄', 'انتقال', transferSheet]]
         .map(([c, ic, t2, f]) => h('button', { class: 'act ' + c, onclick: f }, h('i', null, ic), t2))));
+  if (needBackup()) el.append(h('div', { class: 'card bkb' }, h('div', null, h('b', null, '💾 پشتیبان امروز'), h('div', { class: 'sm' }, S.settings.lastBackup ? 'از آخرین پشتیبان (' + C.fmtDateLong(S.settings.lastBackup) + ') تغییر داشتی. با یک ضربه فایلش را در Files یا iCloud ذخیره کن.' : 'هنوز پشتیبان نگرفته‌ای. اطلاعات فقط روی همین گوشی است؛ یک فایل پشتیبان در Files یا iCloud ذخیره کن.')),
+    h('div', { class: 'btns' }, h('button', { class: 'btn', onclick: exportBackup }, 'گرفتن پشتیبان'), h('button', { class: 'btn sec', style: 'flex:0 0 auto;width:auto', onclick: () => { bkLater = true; render(); } }, 'بعداً'))));
   const adv = C.advice(S, t, R);
   el.append(h('h2', null, 'دستیار'), h('div', { class: 'card' }, adv.map(a => h('div', {
     class: 'adv ' + a.lvl + (a.act ? ' go' : ''), onclick: a.act ? () => { if (a.act === 'cust' && a.id) customerSheet(a.id); else { tab = a.act; render(); } } : null,
@@ -647,18 +650,22 @@ function renderSettings(R) {
     h('div', { class: 'sm mut', style: 'margin-bottom:8px' }, S.settings.lastBackup ? 'آخرین پشتیبان: ' + C.fmtDateLong(S.settings.lastBackup) : 'هنوز پشتیبان نگرفته‌ای.'),
     h('div', { class: 'btns' }, h('button', { class: 'btn', onclick: exportBackup }, 'گرفتن پشتیبان'), h('button', { class: 'btn sec', onclick: importBackup }, 'بازگردانی از فایل')),
     h('div', { style: 'height:10px' }), h('div', { class: 'btns' }, h('button', { class: 'btn sec', onclick: setPin }, S.settings.pin ? 'تغییر یا حذف رمز' : 'گذاشتن رمز قفل'))));
+  el.append(h('h2', null, 'نسخه‌های خودکار (۷ روز آخر)'), snapList(), h('div', { class: 'sm mut', style: 'margin:-4px 2px 12px' }, 'برنامه هر روز خودش یک نسخه از اطلاعات را روی همین گوشی نگه می‌دارد. اگر چیزی اشتباهی پاک یا خراب شد، از اینجا برگردان. این جای پشتیبان فایلی را نمی‌گیرد؛ اگر گوشی عوض شود این نسخه‌ها هم می‌روند.'));
   el.append(h('h2', null, 'نصب روی گوشی'), h('div', { class: 'card sm' }, 'در Safari دکمه‌ی اشتراک‌گذاری را بزن، بعد «Add to Home Screen». بعد از آن مثل یک اپ و بدون اینترنت کار می‌کند. داده‌ها فقط روی همین گوشی می‌مانند، پس پشتیبان را فراموش نکن.'));
   el.append(h('div', { class: 'btns', style: 'margin-top:14px' }, h('button', { class: 'btn red sm', onclick: () => { if (confirm('همه‌ی اطلاعات پاک شود؟ این کار برگشت ندارد.') && confirm('مطمئنی؟ اول پشتیبان گرفته‌ای؟')) { S = C.newState(); save(); render(); toast('پاک شد'); } } }, 'پاک کردن همه‌ی اطلاعات')));
   return el;
 }
 /* ---------- پشتیبان ---------- */
 async function shareOrDownload(file, title) {
-  if (navigator.canShare && navigator.canShare({ files: [file] })) { try { await navigator.share({ files: [file], title }); return true; } catch (e) { if (e && e.name === 'AbortError') return false; } }
-  const a = h('a', { href: URL.createObjectURL(file), download: file.name }); document.body.append(a); a.click(); a.remove(); return true;
+  if (navigator.canShare && navigator.canShare({ files: [file] })) { try { await navigator.share({ files: [file], title }); return 'shared'; } catch (e) { if (e && e.name === 'AbortError') return false; } }
+  const a = h('a', { href: URL.createObjectURL(file), download: file.name }); document.body.append(a); a.click(); a.remove(); return 'downloaded';
 }
 async function exportBackup() {
   const file = new File([JSON.stringify(S)], 'accounting-backup-' + today() + '.json', { type: 'application/json' });
-  if (await shareOrDownload(file, 'پشتیبان حسابداری')) { S.settings.lastBackup = today(); save(); render(); toast('پشتیبان آماده شد. فایل را جایی امن نگه دار.'); }
+  const r = await shareOrDownload(file, 'پشتیبان حسابداری');
+  // در برنامه‌ی نصب‌شده روی آیفون، دانلود معمولاً جایی ذخیره نمی‌شود؛ فقط اشتراک موفق حساب است
+  if (r === 'shared' || (r === 'downloaded' && !navigator.standalone)) { S.settings.lastBackup = today(); S.settings.lastBackupAt = Date.now(); save(true); render(); toast('پشتیبان گرفته شد ✓ فایل را در Files یا iCloud نگه دار.'); }
+  else if (r === 'downloaded') toast('اگر فایل ذخیره نشد، برنامه را در Safari باز کن و دوباره پشتیبان بگیر.', null, null, 6000);
 }
 function importBackup() {
   const inp = h('input', { type: 'file', accept: '.json,application/json', onchange: () => {
@@ -672,6 +679,62 @@ async function exportCSV() {
   S.tx.slice().sort((a, b) => a.date < b.date ? -1 : 1).forEach(t => { const i = txInfo(t); rows.push([C.normDigits(C.fmtDate(t.date)), T[t.t] || t.t, i.title, Math.round(i.amt), accName(t.acc || t.from), txCust(t)]); });
   const csv = '\ufeff' + rows.map(r => r.map(v => '"' + String(v).replace(/"/g, '""') + '"').join(',')).join('\n');
   await shareOrDownload(new File([csv], 'accounting-' + today() + '.csv', { type: 'text/csv' }), 'حسابداری');
+}
+
+/* ---------- انبار IndexedDB: نسخه‌های خودکار (و بعداً عکس‌ها) ---------- */
+const IDB = (() => {
+  let p = null;
+  const open = () => p || (p = new Promise((res, rej) => {
+    if (!window.indexedDB) { rej(new Error('no idb')); return; }
+    const r = indexedDB.open('accounting_db', 1);
+    r.onupgradeneeded = () => { const d = r.result; for (const n of ['snaps', 'kv', 'imgs']) if (!d.objectStoreNames.contains(n)) d.createObjectStore(n); };
+    r.onsuccess = () => res(r.result); r.onerror = () => { p = null; rej(r.error); };
+  }));
+  const tx = (store, mode, fn) => open().then(d => new Promise((res, rej) => {
+    const t = d.transaction(store, mode), q = fn(t.objectStore(store));
+    t.oncomplete = () => res(q ? q.result : undefined); t.onerror = t.onabort = () => rej(t.error);
+  }));
+  return {
+    get: (st, k) => tx(st, 'readonly', s => s.get(k)),
+    put: (st, k, v) => tx(st, 'readwrite', s => { s.put(v, k); }),
+    del: (st, k) => tx(st, 'readwrite', s => { s.delete(k); }),
+    keys: st => tx(st, 'readonly', s => s.getAllKeys()),
+  };
+})();
+const hasData = () => !!(S.tx.length || S.customers.length || S.cheques.length || S.debts.length || S.notes.length || S.accounts.some(a => +a.opening));
+let bkLater = false;
+// بنر پشتیبان: اگر از آخرین پشتیبان چیزی عوض شده و امروز هنوز پشتیبان نگرفته
+const needBackup = () => !bkLater && hasData() && S.settings.lastBackup !== today() && (!S.settings.lastBackup || (S.settings.editedAt || 0) > (S.settings.lastBackupAt || 0));
+const SNAP_KEEP = 7, isDayKey = k => /^\d{4}-\d{2}-\d{2}$/.test(k);
+const snapOf = () => ({ at: Date.now(), data: JSON.stringify(S), n: S.tx.length, c: S.customers.length });
+async function dailySnap() {
+  try {
+    if (!hasData()) return;
+    const d = today(), keys = (await IDB.keys('snaps')).filter(isDayKey);
+    if (!keys.includes(d)) { await IDB.put('snaps', d, snapOf()); keys.push(d); }
+    for (const k of keys.sort().reverse().slice(SNAP_KEEP)) await IDB.del('snaps', k);
+  } catch (e) { /* مرورگر IndexedDB نداد؛ بقیه‌ی برنامه کار می‌کند */ }
+}
+function snapList() {
+  const box = h('div', { class: 'card list' }, h('div', { class: 'sm mut' }, '…'));
+  (async () => {
+    let keys = [];
+    try { keys = (await IDB.keys('snaps')).filter(isDayKey).sort().reverse(); } catch (e) { box.innerHTML = ''; box.append(h('div', { class: 'sm mut' }, 'این مرورگر نسخه‌ی خودکار را پشتیبانی نمی‌کند.')); return; }
+    const rows = [];
+    for (const k of keys) { const v = await IDB.get('snaps', k).catch(() => null); if (v) rows.push([k, v]); }
+    box.innerHTML = '';
+    if (!rows.length) { box.append(h('div', { class: 'sm mut' }, 'هنوز نسخه‌ای نیست. از فردا هر روز یکی ساخته می‌شود.')); return; }
+    rows.forEach(([k, v]) => box.append(h('div', { class: 'it' }, h('div', { class: 'm' }, h('b', null, (k === today() ? 'امروز، ' : '') + C.fmtDateLong(k)), h('span', { class: 'sm mut' }, 'ساعت ' + C.toFa(new Date(v.at).toTimeString().slice(0, 5)) + ' • ' + C.toFa(v.n) + ' ثبت، ' + C.toFa(v.c || 0) + ' مشتری')),
+      h('button', { class: 'btn sec sm', style: 'width:auto', onclick: () => restoreSnap(k, v) }, 'برگرداندن'))));
+  })();
+  return box;
+}
+async function restoreSnap(k, v) {
+  if (!confirm('همه‌ی اطلاعات به حالت ' + C.fmtDateLong(k) + ' برگردد؟ چیزهایی که بعد از آن ثبت شده پاک می‌شود.')) return;
+  const prev = S;
+  try { await IDB.put('snaps', 'undo', snapOf()); } catch (e) { /* ignore */ }
+  const st = C.migrate(JSON.parse(v.data)); st.settings = S.settings; S = st; save(); render();
+  toast('برگشت به نسخه‌ی ' + C.fmtDateLong(k), () => { S = prev; save(); render(); }, 'پشیمان شدم', 10000);
 }
 
 /* ---------- قفل ---------- */
@@ -692,7 +755,11 @@ function showLock() {
   sleep0(() => inp.focus());
 }
 let hiddenAt = 0;
-document.addEventListener('visibilitychange', () => { if (document.hidden) { hiddenAt = Date.now(); openSheetSavers.forEach(f => f(true)); } else if (S && S.settings.pin && hiddenAt && Date.now() - hiddenAt > 60000) showLock(); });
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) { hiddenAt = Date.now(); openSheetSavers.forEach(f => f(true)); return; }
+  dailySnap(); if (tab === 'home' && !$('.ov')) render(); // روز عوض شده باشد: نسخه‌ی تازه و بنر پشتیبان
+  if (S && S.settings.pin && hiddenAt && Date.now() - hiddenAt > 60000) showLock();
+});
 
 /* ---------- نمایش اصلی ---------- */
 const ICONS = {
@@ -714,7 +781,7 @@ function render() {
 }
 function boot() {
   S = load(); try { navigator.storage && navigator.storage.persist && navigator.storage.persist(); } catch (e) { /* ignore */ }
-  render(); showLock();
+  render(); showLock(); dailySnap();
   if ('serviceWorker' in navigator) {
     const had = !!navigator.serviceWorker.controller; let shown = false;
     navigator.serviceWorker.addEventListener('controllerchange', () => {
