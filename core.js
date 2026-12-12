@@ -15,6 +15,30 @@
     .replace(/[٬,،]/g, '')
     .replace(/٫/g, '.');
   C.num = s => { const n = parseFloat(C.normDigits(s)); return isNaN(n) ? 0 : n; };
+  // حساب داخل خانه‌ی مبلغ: «۱۵۰+۸۰»، «۲ میلیون و ۵۰۰ هزار»، «۳×۱۲۰ هزار». اگر نشد NaN.
+  const MULT = { 'هزار': 1e3, 'میلیون': 1e6, 'میلیارد': 1e9 };
+  C.isExpr = s => /[+\-*\/×÷x−–]|\sو\s|هزار|میلیون|میلیارد/.test(C.normDigits(s).trim().replace(/^-/, ''));
+  C.calc = s => {
+    const str = C.normDigits(s).replace(/[×xX]/g, '*').replace(/÷/g, '/').replace(/[−–]/g, '-').replace(/تومان|تومن/g, ' ');
+    const tk = []; const re = /\s*(\d+(?:\.\d+)?|\.\d+|هزار|میلیون|میلیارد|و|[-+*\/()])\s*/y; let m; re.lastIndex = 0;
+    while (re.lastIndex < str.length) { const at = re.lastIndex; m = re.exec(str); if (!m) { if (/^\s*$/.test(str.slice(at))) break; return NaN; } tk.push(m[1] === 'و' ? '+' : m[1]); }
+    let i = 0;
+    const peek = () => tk[i], take = () => tk[i++];
+    function factor() {
+      const t = take(); let v;
+      if (t === '-') return -factor();
+      if (t === '+') return factor();
+      if (t === '(') { v = expr(); if (take() !== ')') return NaN; }
+      else if (t != null && /^[\d.]/.test(t)) v = parseFloat(t);
+      else return NaN;
+      while (MULT[peek()]) v *= MULT[take()];
+      return v;
+    }
+    function term() { let v = factor(); while (peek() === '*' || peek() === '/') { const op = take(), r = factor(); v = op === '*' ? v * r : r ? v / r : NaN; } return v; }
+    function expr() { let v = term(); while (peek() === '+' || peek() === '-') { const op = take(), r = term(); v = op === '+' ? v + r : v - r; } return v; }
+    if (!tk.length) return 0;
+    const v = expr(); return i === tk.length && isFinite(v) ? v : NaN;
+  };
   C.group = n => String(Math.abs(Math.round(n))).replace(/\B(?=(\d{3})+(?!\d))/g, '٬');
   C.fmt = n => { n = Math.round(n || 0); return (n < 0 ? '-' : '') + C.toFa(C.group(n)); };
   C.fmtShort = n => {

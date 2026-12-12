@@ -63,15 +63,29 @@ function sheet(title, build) {
   return close;
 }
 const field = (label, ...kids) => h('div', { class: 'field' }, label ? h('label', null, label) : null, ...kids);
+// خانه‌ی مبلغ: می‌شود حساب هم نوشت (۱۵۰+۸۰ یا ۲ میلیون و ۵۰۰ هزار)؛ جواب زیرش دیده می‌شود
 function moneyField(label, init, on) {
-  const inp = h('input', { type: 'text', inputmode: 'decimal', placeholder: 'عدد را بنویس، بعد واحد را بزن', value: init ? String(init) : '', autocomplete: 'off' });
+  const inp = h('input', { type: 'text', inputmode: 'decimal', placeholder: 'عدد یا حساب (مثلاً ۱۵۰+۸۰)، بعد واحد را بزن', value: init ? String(init) : '', autocomplete: 'off' });
   const lab = h('div', { class: 'amtlab' });
-  const upd = quiet => { const v = C.num(inp.value); lab.textContent = v ? C.fmt(v) + ' تومان' + (v >= 1e6 ? ' (' + C.fmtShort(v) + ')' : '') : ''; if (on && quiet !== true) on(v); };
+  const val = () => { const v = C.calc(inp.value); return isNaN(v) ? 0 : Math.round(v * 100) / 100; };
+  const upd = quiet => {
+    const raw = C.calc(inp.value), v = val(), ex = C.isExpr(inp.value);
+    lab.style.color = isNaN(raw) ? 'var(--bad)' : '';
+    lab.textContent = isNaN(raw) ? (inp.value.trim() ? 'حساب کامل نیست…' : '') : v ? (ex ? '= ' : '') + C.fmt(v) + ' تومان' + (v >= 1e6 ? ' (' + C.fmtShort(v) + ')' : '') : '';
+    if (on && quiet !== true) on(v);
+  };
   inp.addEventListener('input', () => upd());
-  const chips = h('div', { class: 'chips' }, h('span', { class: 'sm mut' }, 'ضربدر'), [['هزار', 1e3], ['میلیون', 1e6], ['میلیارد', 1e9]].map(([n, m]) =>
-    h('button', { type: 'button', class: 'chip', onclick: () => { const v = C.num(inp.value); if (v) { inp.value = String(v * m); upd(); } } }, n)));
+  // دکمه‌ها مکان‌نما را از خانه نمی‌گیرند تا کیبورد بسته نشود
+  const put = t => { const v = inp.value.replace(/\s+$/, ''); inp.value = v + t; inp.focus(); const n = inp.value.length; try { inp.setSelectionRange(n, n); } catch (e) { /* ignore */ } upd(); };
+  const keep = e => e.preventDefault();
+  const chips = h('div', { class: 'chips', style: 'flex-wrap:wrap' },
+    [['هزار', ' هزار'], ['میلیون', ' میلیون'], ['میلیارد', ' میلیارد']].map(([n, t]) =>
+      h('button', { type: 'button', class: 'chip', onmousedown: keep, onclick: () => { if (/[\d۰-۹٠-٩]\s*$/.test(inp.value)) put(t); } }, n)),
+    [['+', ' + '], ['−', ' - '], ['×', ' × ']].map(([n, t]) =>
+      h('button', { type: 'button', class: 'chip op', onmousedown: keep, onclick: () => { if (inp.value.trim()) put(t); } }, n)),
+    h('button', { type: 'button', class: 'chip op', onmousedown: keep, onclick: () => { const v = inp.value.replace(/\s+$/, ''); inp.value = /(هزار|میلیون|میلیارد)$/.test(v) ? v.replace(/\s*(هزار|میلیون|میلیارد)$/, '') : v.slice(0, -1); inp.focus(); upd(); } }, '⌫'));
   upd(true);
-  return { el: field(label, inp, chips, lab), get: () => C.num(inp.value), set: v => { inp.value = v ? String(v) : ''; upd(); }, input: inp };
+  return { el: field(label, inp, chips, lab), get: val, set: v => { inp.value = v ? String(v) : ''; upd(); }, input: inp };
 }
 function dateField(label, iso) {
   const inp = h('input', { inputmode: 'numeric', value: C.fmtDate(iso || today()), autocomplete: 'off' });
