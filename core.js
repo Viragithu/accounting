@@ -141,13 +141,13 @@
       { id: 'a_mehr', name: 'کارت مهر', opening: 0 },
     ],
     cats: C.HOME_CATS.map(n => ({ n, scope: 'home' })),
-    customers: [], tx: [], cheques: [], debts: [], bills: [], billItems: [], notes: [],
+    customers: [], tx: [], cheques: [], debts: [], bills: [], billItems: [], notes: [], projects: [],
   });
   C.migrate = s => {
     const d = C.newState();
-    const r = Object.assign(d, s || {});
+    const r = Object.assign({}, d, s || {});
     r.settings = Object.assign(d.settings, (s && s.settings) || {});
-    ['accounts', 'cats', 'customers', 'tx', 'cheques', 'debts', 'bills', 'billItems', 'notes'].forEach(k => { if (!Array.isArray(r[k])) r[k] = d[k]; });
+    ['accounts', 'cats', 'customers', 'tx', 'cheques', 'debts', 'bills', 'billItems', 'notes', 'projects'].forEach(k => { if (!Array.isArray(r[k])) r[k] = d[k]; });
     return r;
   };
 
@@ -217,36 +217,73 @@
     return { bal, total, cust, receivable, obl, next30, afterNext30: total - next30, month: C.monthStats(S, ym), ym, debtPaid };
   };
 
-  // آمار یک ماه: درآمد، خرج و خرج به تفکیک دسته.
-  // خرید (به جز «دارایی») هر بار که پولش واقعاً پرداخت شد خرج حساب می‌شود: نقد، پاس شدن چک، قسط.
-  // پولی که مشتری‌ها می‌دهند درآمد است. ثبت‌های قدیمی «برگشت کالا» فقط در موجودی حساب‌ها اثر دارند.
+  C.purchaseLookup = S => {
+    const purchases = new Map(S.tx.filter(t => t.t === 'purchase').map(t => [t.id, t]));
+    const cheques = new Map(S.cheques.map(c => [c.id, c.purchase]));
+    const debts = new Map(S.debts.map(d => [d.id, d.purchase]));
+    return t => t.t === 'chq' ? purchases.get(cheques.get(t.cheque))
+      : t.t === 'dpay' ? purchases.get(debts.get(t.debt)) : undefined;
+  };
+
+  // خرید هزینه‌ای به اندازهٔ پرداخت ثبت‌شده در گزارش می‌آید.
+  function cashMovement(t, purchase) {
+    switch (t.t) {
+      case 'income': return ['income', t.amount, t.title || 'درآمد'];
+      case 'sale': return t.paid ? ['income', t.paid, 'دریافت از مشتری‌ها'] : null;
+      case 'cpay': return ['income', t.amount, 'دریافت از مشتری‌ها'];
+      case 'expense': return ['spend', t.amount, t.cat];
+      case 'purchase': return t.kind !== 'asset' && t.cash ? ['spend', t.cash, t.title || 'خرید'] : null;
+      case 'chq':
+      case 'dpay':
+        return purchase && purchase.kind !== 'asset'
+          ? ['spend', t.amount, (purchase.title || 'خرید') + (t.t === 'chq' ? ' (چک)' : ' (قسط و سود)')] : null;
+      default: return null;
+    }
+  }
+
+  // آمار یک ماه: درآمد و خرج به تفکیک دسته.
   C.monthStats = (S, ym) => {
     let income = 0, spend = 0, count = 0;
     const cats = {}, incomes = {};
     const bump = (o, k, v) => { o[k] = (o[k] || 0) + v; };
-    const pById = {}; S.tx.forEach(t => { if (t.t === 'purchase') pById[t.id] = t; });
-    const spendOf = pid => { const p = pid && pById[pid]; return p && p.kind !== 'asset' ? p : null; };
+    const purchaseFor = C.purchaseLookup(S);
     for (const t of S.tx) {
       if (!t.date || C.ym(t.date) !== ym) continue;
       count++;
-      if (t.t === 'income') { income += t.amount; bump(incomes, t.title || 'درآمد', t.amount); }
-      else if (t.t === 'sale' && t.paid) { income += t.paid; bump(incomes, 'دریافت از مشتری‌ها', t.paid); }
-      else if (t.t === 'cpay') { income += t.amount; bump(incomes, 'دریافت از مشتری‌ها', t.amount); }
-      else if (t.t === 'expense') { spend += t.amount; bump(cats, t.cat, t.amount); }
-      else if (t.t === 'purchase') {
-        if (t.kind !== 'asset') { if (t.cash) { spend += t.cash; bump(cats, t.title || 'خرید', t.cash); } }
-        else if (t.interest) { spend += t.interest; bump(cats, 'سود خرید اقساطی', t.interest); }
-      }
-      else if (t.t === 'chq') {
-        const c = S.cheques.find(x => x.id === t.cheque); const p = spendOf(c && c.purchase);
-        if (p) { spend += t.amount; bump(cats, (p.title || 'خرید') + ' (چک)', t.amount); }
-      }
-      else if (t.t === 'dpay') {
-        const d = S.debts.find(x => x.id === t.debt); const p = spendOf(d && d.purchase);
-        if (p) { spend += t.amount; bump(cats, (p.title || 'خرید') + ' (قسط و سود)', t.amount); }
+      const movement = cashMovement(t, purchaseFor(t));
+      if (movement) {
+        const [kind, amount, label] = movement;
+        if (kind === 'income') { income += amount; bump(incomes, label, amount); }
+        else { spend += amount; bump(cats, label, amount); }
+      } else if (t.t === 'purchase' && t.kind === 'asset' && t.interest) {
+        spend += t.interest; bump(cats, 'سود خرید اقساطی', t.interest);
       }
     }
     return { income, spend, net: income - spend, count, cats, incomes };
+  };
+
+  C.projectAssignable = t => ['income', 'sale', 'cpay', 'return', 'expense', 'purchase', 'chq', 'dpay'].includes(t.t);
+  C.projectStats = S => {
+    const stats = new Map(S.projects.map(p => [p.id, { income: 0, spend: 0, net: 0, rows: [] }]));
+    const purchaseFor = C.purchaseLookup(S);
+    for (const t of S.tx) {
+      if (!C.projectAssignable(t)) continue;
+      const purchase = purchaseFor(t);
+      const result = stats.get(purchase ? purchase.project : t.project);
+      if (!result) continue;
+      let movement = cashMovement(t, purchase);
+      if (t.t === 'return' && t.mode !== 'credit') movement = ['income', -t.amount];
+      if (!purchase && (t.t === 'chq' || t.t === 'dpay')) movement = ['spend', t.amount];
+      let impact = 0;
+      if (movement) {
+        const [kind, amount] = movement;
+        result[kind] += amount;
+        impact = kind === 'income' ? amount : -amount;
+      }
+      result.rows.push({ t, impact });
+    }
+    stats.forEach(result => { result.net = result.income - result.spend; });
+    return stats;
   };
 
   /* ---------- قول پرداخت نسیه ----------

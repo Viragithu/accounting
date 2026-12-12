@@ -124,6 +124,16 @@ const accName = id => (S.accounts.find(a => a.id === id) || { name: '؟' }).name
 const custName = id => (S.customers.find(c => c.id === id) || {}).name || '';
 const txCust = t => custName(t.cust) || t.cn || ''; // cn: اسم مشتری‌ای که حذف شده
 const byName = (a, b) => a.name.localeCompare(b.name, 'fa');
+const projectName = id => S.projects.find(p => p.id === id)?.name || '';
+function projectSelect(id = '') {
+  if (!S.projects.length) return null;
+  const select = selectEl([{ v: '', t: 'بدون پروژه' }, ...S.projects.slice().sort(byName).map(p => ({ v: p.id, t: p.name }))], id);
+  select.setAttribute('aria-label', 'پروژه');
+  return select;
+}
+const projectField = select => select ? field('پروژه (اختیاری)', select) : '';
+const purchaseProjectField = purchase => S.projects.length && purchase
+  ? field('پروژهٔ خرید مرتبط', h('div', { class: 'sm' }, projectName(purchase.project) || 'بدون پروژه')) : '';
 function custPick(pre, allowNone, label) {
   const sel = h('select', null,
     allowNone ? h('option', { value: '' }, 'فروش عادی (بدون حساب مشتری)') : h('option', { value: '' }, '— انتخاب مشتری —'),
@@ -147,9 +157,11 @@ const errBox = () => h('div', { class: 'err' });
 const sleep0 = f => setTimeout(f, 0);
 
 /* ---------- ثبت و حذف ---------- */
-// ثبت تکراری: همان نوع، همان روز، همان مبلغ و همان مشتری/دسته/عنوان
+// ثبت تکراری: همان نوع، همان روز، همان مبلغ و همان مشتری/دسته/عنوان/پروژه
 const txAmt = t => t.t === 'sale' || t.t === 'purchase' ? t.total : t.amount;
-const sameTx = (a, b) => a.t === b.t && a.date === b.date && txAmt(a) === txAmt(b) && (a.cust || '') === (b.cust || '') && (a.cat || '') === (b.cat || '') && (a.title || '') === (b.title || '') && (a.debt || '') === (b.debt || '') && (a.from || '') === (b.from || '');
+const sameTx = (a, b) => a.t === b.t && a.date === b.date && txAmt(a) === txAmt(b)
+  && (a.cust || '') === (b.cust || '') && (a.cat || '') === (b.cat || '') && (a.title || '') === (b.title || '')
+  && (a.debt || '') === (b.debt || '') && (a.from || '') === (b.from || '') && (a.project || '') === (b.project || '');
 function addTx(t, msg) {
   t.id = t.id || C.uid(); t.date = t.date || today();
   if (t.t !== 'chq' && S.tx.some(x => sameTx(x, t))) {
@@ -209,9 +221,10 @@ function saleSheet(pre) {
     const cp = custPick(pre, false, 'مشتری');
     const date = dateField('تاریخ'); const note = textIn('یادداشت (مثلاً چی برد)');
     const prom = optDateField('قول داده کی بدهد؟');
+    const project = projectSelect();
     const err = errBox();
     function sync() { paid.el.style.display = mode === 'part' ? '' : 'none'; accF.style.display = mode === 'none' ? 'none' : ''; }
-    b.append(total.el, field('پرداخت', modeSeg.el), paid.el, accF, cp.el, date.el, prom.el, field('یادداشت', note), err,
+    b.append(total.el, field('پرداخت', modeSeg.el), paid.el, accF, cp.el, date.el, prom.el, field('یادداشت', note), projectField(project), err,
       h('button', {
         class: 'btn', onclick: () => {
           const tot = total.get(); const d = date.get(); err.textContent = '';
@@ -225,7 +238,7 @@ function saleSheet(pre) {
           const c = S.customers.find(x => x.id === cid);
           if (c && c.limit > 0) { const R = C.compute(S, today()); const nb = (R.cust[c.id] ? R.cust[c.id].bal : 0) + tot - p; if (nb > c.limit && !confirm('با این فروش، بدهی ' + c.name + ' از سقف اعتبارش (' + C.fmtShort(c.limit) + ') بیشتر می‌شود. ثبت شود؟')) return; }
           rememberAcc('sale', acc.value); close();
-          addTx({ t: 'sale', date: d, total: tot, paid: p, acc: acc.value, cust: cid, note: note.value.trim(), promise: pr || undefined }, 'نسیه ' + C.fmtShort(tot - p) + ' برای ' + custName(cid) + ' ثبت شد');
+          addTx({ t: 'sale', date: d, total: tot, paid: p, acc: acc.value, cust: cid, note: note.value.trim(), promise: pr || undefined, project: project?.value || undefined }, 'نسیه ' + C.fmtShort(tot - p) + ' برای ' + custName(cid) + ' ثبت شد');
         },
       }, 'ثبت نسیه'));
     sync();
@@ -238,14 +251,15 @@ function cpaySheet(pre) {
     const hint = h('div', { class: 'summary', style: 'display:none' });
     const amt = moneyField('مبلغی که داد');
     const acc = selectEl(accOpts(), defAcc('cpay', 'a_pos')); const date = dateField('تاریخ'); const err = errBox();
+    const project = projectSelect();
     const showBal = id => { const c = R.cust[id]; hint.style.display = c ? '' : 'none'; if (c) hint.textContent = 'مانده‌ی فعلی: ' + C.fmt(c.bal) + ' تومان'; };
     cp.onChange(showBal); showBal(pre);
-    b.append(cp.el, hint, amt.el, field('به کدام حساب رفت؟', acc), date.el, err, h('button', {
+    b.append(cp.el, hint, amt.el, field('به کدام حساب رفت؟', acc), date.el, projectField(project), err, h('button', {
       class: 'btn', onclick: () => {
         if (!cp.has()) { err.textContent = 'مشتری را انتخاب کن.'; return; }
         const a = amt.get(), d = date.get(); if (!a) { err.textContent = 'مبلغ را بنویس.'; return; } if (!d) { err.textContent = 'تاریخ درست نیست.'; return; }
         rememberAcc('cpay', acc.value); const id = cp.get(); close();
-        addTx({ t: 'cpay', date: d, amount: a, acc: acc.value, cust: id }, C.fmtShort(a) + ' از ' + custName(id) + ' ثبت شد');
+        addTx({ t: 'cpay', date: d, amount: a, acc: acc.value, cust: id, project: project?.value || undefined }, C.fmtShort(a) + ' از ' + custName(id) + ' ثبت شد');
       },
     }, 'ثبت دریافت'));
   });
@@ -255,11 +269,12 @@ function incomeSheet() {
     const amt = moneyField('مبلغ');
     const title = textIn('از کجا؟ (مثلاً حقوق، اجاره، هدیه)');
     const acc = selectEl(accOpts(), defAcc('inc', 'a_mellat')); const date = dateField('تاریخ'); const note = textIn('یادداشت (اختیاری)'); const err = errBox();
-    b.append(amt.el, field('عنوان', title), field('به کدام حساب آمد؟', acc), date.el, field('یادداشت', note), err, h('button', {
+    const project = projectSelect();
+    b.append(amt.el, field('عنوان', title), field('به کدام حساب آمد؟', acc), date.el, field('یادداشت', note), projectField(project), err, h('button', {
       class: 'btn', onclick: () => {
         const a = amt.get(), d = date.get(); if (!a) { err.textContent = 'مبلغ را بنویس.'; return; } if (!d) { err.textContent = 'تاریخ درست نیست.'; return; }
         rememberAcc('inc', acc.value); close();
-        addTx({ t: 'income', date: d, amount: a, acc: acc.value, title: title.value.trim(), note: note.value.trim() }, 'درآمد ' + C.fmtShort(a) + ' ثبت شد');
+        addTx({ t: 'income', date: d, amount: a, acc: acc.value, title: title.value.trim(), note: note.value.trim(), project: project?.value || undefined }, 'درآمد ' + C.fmtShort(a) + ' ثبت شد');
       },
     }, 'ثبت درآمد'));
   });
@@ -281,6 +296,7 @@ function purchaseSheet() {
     const months = h('input', { type: 'text', inputmode: 'numeric', placeholder: 'مثلاً ۴', value: '' });
     const debtBox = h('div', { class: 'sub' }, h('div', { class: 'row2' }, field('سود ماهانه (٪)', rate), field('مدت (ماه)', months)));
     const sum = h('div', { class: 'summary' }); const date = dateField('تاریخ خرید'); const err = errBox();
+    const project = projectSelect();
     [rate, months].forEach(i => i.addEventListener('input', () => calc()));
     date.el.querySelector('input').addEventListener('input', () => calc());
     let st = {};
@@ -296,7 +312,7 @@ function purchaseSheet() {
     }
     b.append(field('عنوان', title), field('نوع خرید', kind.el), h('div', { class: 'sm mut', style: 'margin:-6px 2px 12px' }, '«دارایی» یعنی پولت به چیزی تبدیل شده که ارزش دارد (مثل طلا یا پیش‌پرداخت) و در خرج ماه حساب نمی‌شود.'), total.el, cash.el, field('نقد از کدام حساب؟', acc),
       h('div', { class: 'field' }, h('label', null, 'چک‌های داده‌شده'), chWrap, h('button', { class: 'btn sec sm', type: 'button', onclick: addCh }, '+ افزودن چک')),
-      debtBox, sum, date.el, err,
+      debtBox, sum, date.el, projectField(project), err,
       h('button', {
         class: 'btn', onclick: () => {
           calc(); const d = date.get(); err.textContent = '';
@@ -304,7 +320,7 @@ function purchaseSheet() {
           if (st.rem < 0) { err.textContent = 'جمع نقد و چک‌ها از مبلغ کل بیشتر است.'; return; }
           for (const r of chRows) { if (!r.amt.get() || !r.dt.get()) { err.textContent = 'مبلغ و تاریخ هر چک را کامل کن.'; return; } }
           const pid = C.uid(); const ttl = title.value.trim() || 'خرید';
-          const tx = { id: pid, t: 'purchase', date: d, total: st.t, cash: st.c, acc: acc.value, kind: kind.get(), title: ttl, interest: st.rem > 0 ? st.dc.interest : 0 };
+          const tx = { id: pid, t: 'purchase', date: d, total: st.t, cash: st.c, acc: acc.value, kind: kind.get(), title: ttl, interest: st.rem > 0 ? st.dc.interest : 0, project: project?.value || undefined };
           chRows.forEach(r => S.cheques.push({ id: C.uid(), amount: r.amt.get(), date: r.dt.get(), to: ttl, status: 'pending', purchase: pid }));
           if (st.rem > 0) S.debts.push({ id: C.uid(), title: ttl, principal: st.rem, rate: st.rt, months: st.m, start: d, due: st.due, total: st.dc.total, purchase: pid });
           rememberAcc('buy', acc.value); close(); addTx(tx, 'خرید ثبت شد');
@@ -330,12 +346,13 @@ function expenseSheet() {
     };
     bindCat(catRef);
     const acc = selectEl(accOpts(), defAcc('exp', 'a_cash')); const date = dateField('تاریخ'); const note = textIn('یادداشت (اختیاری)'); const err = errBox();
-    b.append(amt.el, field('برای چی؟', holder), field('از کدام حساب؟', acc), date.el, field('یادداشت', note), err, h('button', {
+    const project = projectSelect();
+    b.append(amt.el, field('برای چی؟', holder), field('از کدام حساب؟', acc), date.el, field('یادداشت', note), projectField(project), err, h('button', {
       class: 'btn', onclick: () => {
         const a = amt.get(), d = date.get(); if (!a) { err.textContent = 'مبلغ را بنویس.'; return; } if (!d) { err.textContent = 'تاریخ درست نیست.'; return; }
         const c = myCats().find(x => x.n === catRef.value); if (!c) { err.textContent = 'دسته را انتخاب کن.'; return; }
         rememberAcc('exp', acc.value); close();
-        addTx({ t: 'expense', date: d, amount: a, acc: acc.value, cat: c.n, scope: c.scope, note: note.value.trim() }, 'خرج ' + C.fmtShort(a) + ' ثبت شد');
+        addTx({ t: 'expense', date: d, amount: a, acc: acc.value, cat: c.n, scope: c.scope, note: note.value.trim(), project: project?.value || undefined }, 'خرج ' + C.fmtShort(a) + ' ثبت شد');
       },
     }, 'ثبت خرج'));
   });
@@ -533,11 +550,14 @@ function txSheet(t, back) {
     const kind = k === 'purchase' ? seg([['personal', 'خرج'], ['asset', 'دارایی / پیش‌پرداخت']], t.kind === 'asset' ? 'asset' : 'personal') : null;
     const accLabel = ['sale', 'cpay', 'income'].includes(k) ? 'پول به کدام حساب رفت؟' : 'از کدام حساب؟';
     const receipt = receiptField(t);
+    const purchase = k === 'chq' || k === 'dpay' ? C.purchaseLookup(S)(t) : null;
+    const project = C.projectAssignable(t) && !purchase ? projectSelect(t.project) : null;
     b.append(
       title ? field('عنوان', title) : '', kind ? field('نوع خرید', kind.el) : '',
       amt ? amt.el : '', paid ? paid.el : '', cat ? field('برای چی؟', cat) : '',
       accKey ? field(accLabel, acc) : '', from ? field('از', from) : '', to ? field('به', to) : '',
-      date.el, prom ? prom.el : '', ['sale', 'cpay', 'income', 'expense'].includes(k) ? field('یادداشت', note) : '', receipt,
+      date.el, prom ? prom.el : '', ['sale', 'cpay', 'income', 'expense'].includes(k) ? field('یادداشت', note) : '',
+      projectField(project), purchaseProjectField(purchase), receipt,
       fixedAmt ? h('div', { class: 'sm mut', style: 'margin-bottom:10px' }, k === 'purchase' ? 'مبلغ خرید، چک‌ها و قسط‌هایش اینجا عوض نمی‌شود. اگر مبلغ اشتباه است، این خرید را حذف و دوباره ثبت کن.' : 'مبلغ چک از خود چک می‌آید؛ برای عوض کردنش چک را در «تعهدات» ویرایش کن.') : '',
       err,
       h('button', {
@@ -548,17 +568,25 @@ function txSheet(t, back) {
           if (!d) { err.textContent = 'تاریخ درست نیست.'; return; }
           if (isSale && (p < 0 || p > a)) { err.textContent = 'پرداختی نباید از مبلغ کل بیشتر باشد.'; return; }
           const pr = prom ? prom.get() : null; if (pr === false) { err.textContent = 'تاریخ قول درست نیست.'; return; }
-          if (prom) { if (pr) t.promise = pr; else delete t.promise; }
           if (from && from.value === to.value) { err.textContent = 'مبدأ و مقصد یکی است.'; return; }
-          if (isSale) { t.total = a; t.paid = p; } else if (amt) t.amount = a;
-          if (accKey) t.acc = acc.value;
-          if (from) { t.from = from.value; t.to = to.value; }
-          if (title) t.title = title.value.trim() || (k === 'purchase' ? 'خرید' : '');
-          if (cat) { t.cat = cat.value; const cc = S.cats.find(x => x.n === cat.value); if (cc) t.scope = cc.scope; }
-          if (kind) t.kind = kind.get();
-          if (k === 'expense' && t.billItem) { const bi = S.billItems.find(x => x.id === t.billItem); if (bi) bi.amount = a; }
-          t.date = d; if (['sale', 'cpay', 'income', 'expense'].includes(k)) t.note = note.value.trim();
-          save(); close(); render(); back(); toast('ذخیره شد');
+          const index = S.tx.indexOf(t);
+          if (index < 0) { err.textContent = 'این ثبت دیگر در حساب نیست.'; return; }
+          const next = { ...t, date: d };
+          if (prom) { if (pr) next.promise = pr; else delete next.promise; }
+          if (project) { if (project.value) next.project = project.value; else delete next.project; }
+          if (isSale) { next.total = a; next.paid = p; } else if (amt) next.amount = a;
+          if (accKey) next.acc = acc.value;
+          if (from) { next.from = from.value; next.to = to.value; }
+          if (title) next.title = title.value.trim() || (k === 'purchase' ? 'خرید' : '');
+          if (cat) { next.cat = cat.value; const cc = S.cats.find(x => x.n === cat.value); if (cc) next.scope = cc.scope; }
+          if (kind) next.kind = kind.get();
+          if (['sale', 'cpay', 'income', 'expense'].includes(k)) next.note = note.value.trim();
+          const bill = k === 'expense' && t.billItem ? S.billItems.find(x => x.id === t.billItem) : null;
+          const previousAmount = bill?.amount;
+          S.tx[index] = next;
+          if (bill) bill.amount = a;
+          if (!save()) { S.tx[index] = t; if (bill) bill.amount = previousAmount; return; }
+          close(); render(); back(); toast('ذخیره شد');
         },
       }, 'ذخیره'),
       h('div', { style: 'height:8px' }),
@@ -675,8 +703,10 @@ function payObl(o) {
     const ch = S.cheques.find(x => x.id === o.id);
     sheet('پاس شدن چک', (b, close) => {
       const a = accSelectWithWarn(defAcc('chq', 'a_mellat'), ch.amount); const date = dateField('تاریخ پاس شدن');
-      b.append(h('div', { class: 'summary' }, ch.to + ' — ' + C.fmt(ch.amount) + ' تومان'), field('از کدام حساب کم شد؟', a.sel, a.w), date.el, h('button', {
-        class: 'btn', onclick: () => { const d = date.get(); if (!d) return; rememberAcc('chq', a.sel.value); ch.status = 'passed'; close(); addTx({ t: 'chq', date: d, amount: ch.amount, acc: a.sel.value, cheque: ch.id }, 'چک پاس شد'); },
+      const purchase = C.purchaseLookup(S)({ t: 'chq', cheque: ch.id });
+      const project = purchase ? null : projectSelect();
+      b.append(h('div', { class: 'summary' }, ch.to + ' — ' + C.fmt(ch.amount) + ' تومان'), field('از کدام حساب کم شد؟', a.sel, a.w), date.el, projectField(project), purchaseProjectField(purchase), h('button', {
+        class: 'btn', onclick: () => { const d = date.get(); if (!d) return; rememberAcc('chq', a.sel.value); ch.status = 'passed'; close(); addTx({ t: 'chq', date: d, amount: ch.amount, acc: a.sel.value, cheque: ch.id, project: project?.value || undefined }, 'چک پاس شد'); },
       }, 'چک پاس شد'),
         h('div', { style: 'height:8px' }), h('div', { class: 'btns' }, h('button', { class: 'btn sec', onclick: () => { close(); chequeForm(ch); } }, 'ویرایش چک'), h('button', { class: 'btn sec', onclick: () => { if (confirm('این چک حذف شود؟')) { S.cheques = S.cheques.filter(x => x.id !== ch.id); save(); close(); render(); } } }, 'حذف')));
     });
@@ -684,16 +714,19 @@ function payObl(o) {
     const d = o.ref;
     sheet('پرداخت بدهی', (b, close) => {
       const amt = moneyField('مبلغ پرداخت', o.amount); const a = accSelectWithWarn(defAcc('debt', 'a_mellat'), o.amount); const date = dateField('تاریخ'); const err = errBox();
-      b.append(h('div', { class: 'summary' }, d.title + ' — مانده‌ی بدهی ' + C.fmt(o.amount) + ' تومان' + (d.rate ? ' (با سود ' + C.toFa(d.rate) + '٪ ماهانه، سررسید ' + C.fmtDate(d.due) + ')' : ' (سررسید ' + C.fmtDate(d.due) + ')')), amt.el, field('از کدام حساب؟', a.sel, a.w), date.el, err,
-        h('button', { class: 'btn', onclick: () => { const v = amt.get(), dt = date.get(); if (!v || !dt) { err.textContent = 'مبلغ و تاریخ را درست بنویس.'; return; } rememberAcc('debt', a.sel.value); close(); addTx({ t: 'dpay', date: dt, amount: v, acc: a.sel.value, debt: d.id }, 'پرداخت ثبت شد'); } }, 'ثبت پرداخت'),
+      const purchase = C.purchaseLookup(S)({ t: 'dpay', debt: d.id });
+      const project = purchase ? null : projectSelect();
+      b.append(h('div', { class: 'summary' }, d.title + ' — مانده‌ی بدهی ' + C.fmt(o.amount) + ' تومان' + (d.rate ? ' (با سود ' + C.toFa(d.rate) + '٪ ماهانه، سررسید ' + C.fmtDate(d.due) + ')' : ' (سررسید ' + C.fmtDate(d.due) + ')')), amt.el, field('از کدام حساب؟', a.sel, a.w), date.el, projectField(project), purchaseProjectField(purchase), err,
+        h('button', { class: 'btn', onclick: () => { const v = amt.get(), dt = date.get(); if (!v || !dt) { err.textContent = 'مبلغ و تاریخ را درست بنویس.'; return; } rememberAcc('debt', a.sel.value); close(); addTx({ t: 'dpay', date: dt, amount: v, acc: a.sel.value, debt: d.id, project: project?.value || undefined }, 'پرداخت ثبت شد'); } }, 'ثبت پرداخت'),
         h('div', { style: 'height:8px' }), h('div', { class: 'btns' }, h('button', { class: 'btn sec', onclick: () => { close(); debtForm(d); } }, 'ویرایش بدهی'), h('button', { class: 'btn sec', onclick: () => { if (confirm('این بدهی حذف شود؟ (پرداخت‌های قبلی آن هم پاک می‌شود)')) { S.tx = S.tx.filter(t => !(t.t === 'dpay' && t.debt === d.id)); S.debts = S.debts.filter(x => x.id !== d.id); save(); close(); render(); } } }, 'حذف')));
     });
   } else {
     const it = o.ref; const bill = S.bills.find(x => x.id === it.bill);
     sheet(bill.name, (b, close) => {
       const amt = moneyField('مبلغ قبض / پرداخت این ماه', o.known ? o.amount : (bill.last || 0)); const a = accSelectWithWarn(defAcc('bill', 'a_cash'), 0); const date = dateField('تاریخ پرداخت'); const err = errBox();
-      b.append(h('div', { class: 'summary' }, 'سررسید: ' + C.fmtDateLong(it.due)), amt.el, field('از کدام حساب؟', a.sel, a.w), date.el, err,
-        h('button', { class: 'btn', onclick: () => { const v = amt.get(), dt = date.get(); if (!v || !dt) { err.textContent = 'مبلغ و تاریخ را درست بنویس.'; return; } rememberAcc('bill', a.sel.value); bill.last = v; it.status = 'paid'; it.amount = v; close(); addTx({ t: 'expense', date: dt, amount: v, acc: a.sel.value, cat: bill.name, scope: bill.scope, billItem: it.id }, 'پرداخت شد'); } }, 'پرداخت شد'),
+      const project = projectSelect();
+      b.append(h('div', { class: 'summary' }, 'سررسید: ' + C.fmtDateLong(it.due)), amt.el, field('از کدام حساب؟', a.sel, a.w), date.el, projectField(project), err,
+        h('button', { class: 'btn', onclick: () => { const v = amt.get(), dt = date.get(); if (!v || !dt) { err.textContent = 'مبلغ و تاریخ را درست بنویس.'; return; } rememberAcc('bill', a.sel.value); bill.last = v; it.status = 'paid'; it.amount = v; close(); addTx({ t: 'expense', date: dt, amount: v, acc: a.sel.value, cat: bill.name, scope: bill.scope, billItem: it.id, project: project?.value || undefined }, 'پرداخت شد'); } }, 'پرداخت شد'),
         h('div', { style: 'height:8px' }), h('div', { class: 'btns' }, h('button', { class: 'btn sec', onclick: () => { close(); billForm(bill); } }, 'ویرایش این هزینه‌ی ثابت'), h('button', { class: 'btn sec', onclick: () => { it.status = 'skipped'; save(); close(); render(); } }, 'این ماه رد شود')));
     });
   }
@@ -802,6 +835,89 @@ function renderObl(R) {
   el.append(h('div', { class: 'sm mut', style: 'margin-top:8px' }, 'روی هر مورد بزن تا «پرداخت شد» را ثبت کنی.'));
   return el;
 }
+/* ---------- سود پروژه‌ها ---------- */
+const profitColor = n => n < 0 ? 'negc' : n > 0 ? 'pos' : '';
+function saveProjects(projects) {
+  const previous = S.projects;
+  S.projects = projects;
+  if (!save()) { S.projects = previous; return false; }
+  render();
+  return true;
+}
+function projectForm(project) {
+  sheet(project ? 'ویرایش پروژه' : 'پروژهٔ جدید', (b, close) => {
+    const name = textIn('مثلاً تولید محتوای پاییز', project?.name);
+    name.setAttribute('aria-label', 'نام پروژه');
+    const err = errBox();
+    const back = () => { close(); if (project) projectSheet(project.id); else projectsSheet(); };
+    const submit = () => {
+      const value = name.value.trim();
+      if (!value) { err.textContent = 'نام پروژه را بنویس.'; return; }
+      if (S.projects.some(p => p.id !== project?.id && normQ(p.name) === normQ(value))) {
+        err.textContent = 'پروژه‌ای با این نام وجود دارد.'; return;
+      }
+      const updated = project ? S.projects.map(p => p.id === project.id ? { ...p, name: value } : p)
+        : [...S.projects, { id: C.uid(), name: value }];
+      if (!saveProjects(updated)) return;
+      back(); toast('پروژه ذخیره شد');
+    };
+    name.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.isComposing) submit(); });
+    const canDelete = project && !S.tx.some(t => t.project === project.id);
+    b.append(field('نام پروژه', name), err, h('button', { class: 'btn', onclick: submit }, 'ذخیرهٔ پروژه'),
+      h('div', { class: 'btns', style: 'margin-top:8px' },
+        h('button', { class: 'btn sec', onclick: back }, 'برگشت'),
+        canDelete ? h('button', { class: 'btn sec negc', onclick: () => {
+          if (S.tx.some(t => t.project === project.id)) { err.textContent = 'این پروژه ثبت مالی دارد.'; return; }
+          if (!confirm('پروژهٔ «' + project.name + '» حذف شود؟')) return;
+          if (saveProjects(S.projects.filter(p => p.id !== project.id))) { close(); projectsSheet(); toast('پروژه حذف شد'); }
+        } }, 'حذف پروژه') : ''));
+  });
+}
+function projectsSheet() {
+  const stats = C.projectStats(S);
+  sheet('سود پروژه‌ها', (b, close) => {
+    b.append(h('button', { class: 'btn', onclick: () => { close(); projectForm(); } }, '+ پروژهٔ جدید'));
+    if (!S.projects.length) {
+      b.append(h('div', { class: 'empty' }, 'برای شروع یک پروژه بساز و دریافت‌ها و هزینه‌هایش را به آن وصل کن.'));
+      return;
+    }
+    b.append(h('div', { class: 'card list project-list' }, S.projects.slice().sort(byName).map(p => {
+      const result = stats.get(p.id);
+      return h('button', { class: 'it', onclick: () => { close(); projectSheet(p.id); } },
+        h('span', { class: 'm' }, h('b', null, p.name), h('span', { class: 'sm mut' }, C.toFa(result.rows.length) + ' ثبت')),
+        h('span', { class: 'sm' }, num(result.net, profitColor(result.net)), ' تومان'));
+    })));
+  });
+}
+function projectSheet(id) {
+  const project = S.projects.find(p => p.id === id);
+  if (!project) return;
+  const result = C.projectStats(S).get(id);
+  const rows = result.rows.sort((a, b) => (b.t.date || '').localeCompare(a.t.date || ''));
+  sheet(project.name, (b, close) => {
+    const total = (label, amount, color) => h('div', { class: 'kv' }, h('span', null, label),
+      h('b', null, num(amount, color), ' ', h('small', { class: 'mut' }, 'تومان')));
+    b.append(h('div', { class: 'card' },
+      total('دریافتی خالص', result.income), total('هزینهٔ پرداخت‌شده', result.spend),
+      total('سود / زیان نقدی', result.net, profitColor(result.net)),
+      h('div', { class: 'sm mut' }, 'دریافت‌های ثبت‌شده پس از کسر بازپرداخت، منهای هزینه‌های پرداخت‌شده. خریدهای ثبت‌شده به‌عنوان دارایی در هزینه نمی‌آیند.')),
+      h('div', { class: 'btns' },
+        h('button', { class: 'btn sec sm', onclick: () => { close(); projectsSheet(); } }, 'همهٔ پروژه‌ها'),
+        h('button', { class: 'btn sec sm', onclick: () => { close(); projectForm(project); } }, 'ویرایش پروژه')),
+      h('h2', { style: 'margin-top:14px' }, 'ثبت‌های پروژه'));
+    if (!rows.length) {
+      b.append(h('div', { class: 'empty' }, 'موقع ثبت درآمد، دریافت یا خرج، نام این پروژه را انتخاب کن. برای ثبت‌های قبلی، ردیف را در گزارش ویرایش کن.'));
+      return;
+    }
+    b.append(h('div', { class: 'card list project-list' }, rows.map(({ t, impact }) => {
+      const info = txInfo(t);
+      return h('button', { class: 'it', onclick: () => { close(); txSheet(t, () => projectSheet(id)); } },
+        h('span', { 'aria-hidden': 'true' }, info.ic), h('span', { class: 'm' }, h('b', null, info.title),
+          h('span', { class: 'sm mut' }, [C.fmtDate(t.date), t.note].filter(Boolean).join(' • '))),
+        impact ? h('span', { class: 'sm' }, num(impact, profitColor(impact)), ' تومان') : h('span', { class: 'sm mut' }, 'بدون اثر در سود'));
+    })));
+  });
+}
 function cashFlowChart(firstMonth) {
   const series = Array.from({ length: 6 }, (_, i) => {
     const ym = C.ymShift(firstMonth, i);
@@ -825,6 +941,7 @@ function cashFlowChart(firstMonth) {
 }
 function renderReport(R) {
   const el = h('div'); const m = C.monthStats(S, repYM); el.append(topBar('گزارش'));
+  el.append(h('button', { class: 'btn sec', style: 'margin-bottom:10px', onclick: projectsSheet }, 'سود پروژه‌ها'));
   el.append(h('div', { class: 'mn' }, h('button', { onclick: () => { repYM = C.ymShift(repYM, 1); render(); } }, '›'), h('b', null, C.ymLabel(repYM)), h('button', { onclick: () => { repYM = C.ymShift(repYM, -1); render(); } }, '‹')));
   const kv = (l, v, cls) => h('div', { class: 'kv' }, h('span', null, l), h('b', null, num(v, cls)));
   el.append(h('div', { class: 'card' }, kv('درآمد', m.income), kv('خرج', -m.spend), h('div', { class: 'kv' }, h('span', null, 'باقی‌مانده'), h('b', null, num(m.net, m.net >= 0 ? 'pos' : 'negc'))),
@@ -840,17 +957,18 @@ function renderReport(R) {
 /* ---------- جستجو و فیلتر ثبت‌ها (در گزارش) ---------- */
 const TX_TYPES = [['', 'همه'], ['spend', 'خرج و خرید'], ['income', 'درآمد'], ['cust', 'مشتری‌ها'], ['transfer', 'انتقال']];
 const typeOf = t => ['expense', 'purchase', 'chq', 'dpay'].includes(t.t) ? 'spend' : t.t === 'income' ? 'income' : ['sale', 'cpay', 'copen', 'return'].includes(t.t) ? 'cust' : t.t === 'transfer' ? 'transfer' : '';
-function txMatch(t, q) {
-  if (!q) return true;
+function txMatch(t, q, project) {
   const i = txInfo(t), a = Math.round(txAmt(t) || 0);
-  const text = normQ([i.title, i.sub, t.note, t.cat, t.title, txCust(t), C.fmtDate(t.date)].filter(Boolean).join(' '));
+  const text = normQ([i.title, i.sub, t.note, t.cat, t.title, txCust(t), project, C.fmtDate(t.date)].filter(Boolean).join(' '));
   if (text.includes(q)) return true;
   const qd = q.replace(/[^\d]/g, ''); // جستجوی مبلغ: «۱۲۰۰۰۰» یا «۱۲۰٬۰۰۰»
   return qd.length >= 2 && qd === q.replace(/[\s٬,]/g, '') && String(a).includes(qd);
 }
 function txFinder() {
   const box = h('div'), listBox = h('div');
-  const inp = h('input', { class: 'search', type: 'search', placeholder: 'جستجو: اسم، مبلغ، دسته یا یادداشت…', value: RF.q });
+  const inp = h('input', { class: 'search', type: 'search', placeholder: 'جستجو: اسم، پروژه، مبلغ، دسته یا یادداشت…', value: RF.q });
+  const purchaseFor = C.purchaseLookup(S);
+  const txProjectName = t => projectName((purchaseFor(t) || t).project);
   const chips = h('div', { class: 'chips', style: 'flex-wrap:wrap;margin:0 0 8px' });
   const drawChips = () => {
     chips.innerHTML = '';
@@ -860,14 +978,21 @@ function txFinder() {
   const draw = () => {
     listBox.innerHTML = '';
     const q = normQ(RF.q);
-    const arr = S.tx.filter(t => (RF.all || (t.date && C.ym(t.date) === repYM)) && (!RF.type || typeOf(t) === RF.type) && txMatch(t, q))
+    const arr = S.tx.filter(t => (RF.all || (t.date && C.ym(t.date) === repYM)) && (!RF.type || typeOf(t) === RF.type) && (!q || txMatch(t, q, txProjectName(t))))
       .sort((a, b) => a.date < b.date ? 1 : a.date > b.date ? -1 : 0);
     if (!arr.length) { listBox.append(h('div', { class: 'empty' }, S.tx.length ? 'چیزی پیدا نشد.' : 'هنوز چیزی ثبت نشده.')); return; }
     if (q || RF.type) {
       const sum = arr.reduce((a, t) => a + (txAmt(t) || 0), 0);
       listBox.append(h('div', { class: 'sm mut', style: 'margin:0 2px 8px' }, C.toFa(arr.length) + ' ثبت • جمع ', num(sum), ' تومان'));
     }
-    listBox.append(h('div', { class: 'card list' }, arr.slice(0, RF.n).map(t => { const i = txInfo(t); return h('div', { class: 'it', style: 'cursor:pointer', onclick: () => txSheet(t) }, h('span', null, i.ic), h('div', { class: 'm' }, h('b', null, i.title), h('span', { class: 'sm mut' }, C.fmtDate(t.date) + (i.sub ? ' • ' + i.sub : '') + (t.note && !i.sub.includes(t.note) ? ' • ' + t.note : '') + (t.receipt ? ' • 📎 رسید' : ''))), num(i.amt, i.sg === '+' ? 'pos' : i.sg === '-' ? 'negc' : ''), h('button', { class: 'x', title: 'حذف', onclick: e => { e.stopPropagation(); if (confirm('این ثبت حذف شود؟')) deleteTx(t.id); } }, '✕')); })));
+    listBox.append(h('div', { class: 'card list' }, arr.slice(0, RF.n).map(t => {
+      const i = txInfo(t);
+      const details = [C.fmtDate(t.date), i.sub, t.note && !i.sub.includes(t.note) ? t.note : '', txProjectName(t), t.receipt ? '📎 رسید' : ''];
+      return h('div', { class: 'it', style: 'cursor:pointer', onclick: () => txSheet(t) }, h('span', null, i.ic),
+        h('div', { class: 'm' }, h('b', null, i.title), h('span', { class: 'sm mut' }, details.filter(Boolean).join(' • '))),
+        num(i.amt, i.sg === '+' ? 'pos' : i.sg === '-' ? 'negc' : ''),
+        h('button', { class: 'x', title: 'حذف', onclick: e => { e.stopPropagation(); if (confirm('این ثبت حذف شود؟')) deleteTx(t.id); } }, '✕'));
+    })));
     if (arr.length > RF.n) listBox.append(h('button', { class: 'btn sec sm', style: 'margin-top:-4px', onclick: () => { RF.n += 60; draw(); } }, 'نمایش بیشتر (' + C.toFa(arr.length - RF.n) + ' مورد دیگر)'));
   };
   inp.addEventListener('input', () => { RF.q = inp.value; RF.n = 40; draw(); });
@@ -1086,7 +1211,7 @@ function receiptField(t) {
   return box;
 }
 
-const hasData = () => !!(S.tx.length || S.customers.length || S.cheques.length || S.debts.length || S.notes.length || S.accounts.some(a => +a.opening));
+const hasData = () => !!(S.tx.length || S.customers.length || S.cheques.length || S.debts.length || S.notes.length || S.projects.length || S.accounts.some(a => +a.opening));
 let bkLater = false;
 // بنر پشتیبان: اگر از آخرین پشتیبان چیزی عوض شده و امروز هنوز پشتیبان نگرفته
 const needBackup = () => !bkLater && hasData() && S.settings.lastBackup !== today() && (!S.settings.lastBackup || (S.settings.editedAt || 0) > (S.settings.lastBackupAt || 0));
