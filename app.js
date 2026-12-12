@@ -14,8 +14,10 @@ function load() {
   return C.newState();
 }
 function save(quiet) {
+  const editedAt = S.settings.editedAt;
   if (!quiet) S.settings.editedAt = Date.now(); // برای یادآوری پشتیبان: آخرین تغییر
-  try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { toast('ذخیره نشد! حافظه‌ی مرورگر پر است یا بسته شده.'); }
+  try { localStorage.setItem(KEY, JSON.stringify(S)); return true; }
+  catch (e) { S.settings.editedAt = editedAt; toast('ذخیره نشد! حافظه‌ی مرورگر پر است یا بسته شده.'); return false; }
 }
 
 /* ---------- ابزار ساخت صفحه ---------- */
@@ -507,7 +509,7 @@ function customerSheet(id) {
         h('button', { class: 'btn sec sm', onclick: () => { close(); customerForm(c); } }, 'ویرایش')));
     b.append(notesBox(c));
     const rows = S.tx.filter(t => t.cust === c.id).sort((a, b) => a.date < b.date ? 1 : -1);
-    b.append(h('h2', null, 'ریز حساب'), rows.length ? h('div', { class: 'card list' }, rows.slice(0, 40).map(t => { const i = txInfo(t), e = custEffect(t); return h('div', { class: 'it', style: 'cursor:pointer', onclick: () => { close(); custTxSheet(t, c); } }, h('div', { class: 'm' }, h('b', null, i.title), h('span', { class: 'sm mut' }, C.fmtDate(t.date) + (i.sub ? ' • ' + i.sub : '') + (t.note ? ' • ' + t.note : ''))), h('div', null, num(e, e > 0 ? 'negc' : e < 0 ? 'pos' : '')), h('span', { class: 'sm mut' }, '✎')); })) : h('div', { class: 'empty' }, 'هنوز حرکتی ثبت نشده.'));
+    b.append(h('h2', null, 'ریز حساب'), rows.length ? h('div', { class: 'card list' }, rows.slice(0, 40).map(t => { const i = txInfo(t), e = custEffect(t); return h('div', { class: 'it', style: 'cursor:pointer', onclick: () => { close(); custTxSheet(t, c); } }, h('div', { class: 'm' }, h('b', null, i.title), h('span', { class: 'sm mut' }, C.fmtDate(t.date) + (i.sub ? ' • ' + i.sub : '') + (t.note ? ' • ' + t.note : '') + (t.receipt ? ' • 📎 رسید' : ''))), h('div', null, num(e, e > 0 ? 'negc' : e < 0 ? 'pos' : '')), h('span', { class: 'sm mut' }, '✎')); })) : h('div', { class: 'empty' }, 'هنوز حرکتی ثبت نشده.'));
     b.append(h('div', { class: 'sm mut' }, 'قرمز = اضافه شدن به بدهی، سبز = کم شدن از بدهی. برای ویرایش یا حذف، روی هر ردیف بزن.'));
   });
 }
@@ -530,15 +532,17 @@ function txSheet(t, back) {
     if (k === 'expense') { const cs = myCats().map(x => x.n); if (t.cat && !cs.includes(t.cat)) cs.unshift(t.cat); cat = h('select', null, cs.map(n => h('option', { value: n, selected: n === t.cat }, n))); }
     const kind = k === 'purchase' ? seg([['personal', 'خرج'], ['asset', 'دارایی / پیش‌پرداخت']], t.kind === 'asset' ? 'asset' : 'personal') : null;
     const accLabel = ['sale', 'cpay', 'income'].includes(k) ? 'پول به کدام حساب رفت؟' : 'از کدام حساب؟';
+    const receipt = receiptField(t);
     b.append(
       title ? field('عنوان', title) : '', kind ? field('نوع خرید', kind.el) : '',
       amt ? amt.el : '', paid ? paid.el : '', cat ? field('برای چی؟', cat) : '',
       accKey ? field(accLabel, acc) : '', from ? field('از', from) : '', to ? field('به', to) : '',
-      date.el, prom ? prom.el : '', ['sale', 'cpay', 'income', 'expense'].includes(k) ? field('یادداشت', note) : '',
+      date.el, prom ? prom.el : '', ['sale', 'cpay', 'income', 'expense'].includes(k) ? field('یادداشت', note) : '', receipt,
       fixedAmt ? h('div', { class: 'sm mut', style: 'margin-bottom:10px' }, k === 'purchase' ? 'مبلغ خرید، چک‌ها و قسط‌هایش اینجا عوض نمی‌شود. اگر مبلغ اشتباه است، این خرید را حذف و دوباره ثبت کن.' : 'مبلغ چک از خود چک می‌آید؛ برای عوض کردنش چک را در «تعهدات» ویرایش کن.') : '',
       err,
       h('button', {
         class: 'btn', onclick: () => {
+          if (receipt.getAttribute('aria-busy') === 'true') { err.textContent = 'صبر کن تا عکس ذخیره شود.'; return; }
           const a = amt ? amt.get() : 0, d = date.get(), p = paid ? paid.get() : 0; err.textContent = '';
           if (amt && !a) { err.textContent = 'مبلغ را بنویس.'; return; }
           if (!d) { err.textContent = 'تاریخ درست نیست.'; return; }
@@ -863,7 +867,7 @@ function txFinder() {
       const sum = arr.reduce((a, t) => a + (txAmt(t) || 0), 0);
       listBox.append(h('div', { class: 'sm mut', style: 'margin:0 2px 8px' }, C.toFa(arr.length) + ' ثبت • جمع ', num(sum), ' تومان'));
     }
-    listBox.append(h('div', { class: 'card list' }, arr.slice(0, RF.n).map(t => { const i = txInfo(t); return h('div', { class: 'it', style: 'cursor:pointer', onclick: () => txSheet(t) }, h('span', null, i.ic), h('div', { class: 'm' }, h('b', null, i.title), h('span', { class: 'sm mut' }, C.fmtDate(t.date) + (i.sub ? ' • ' + i.sub : '') + (t.note && !i.sub.includes(t.note) ? ' • ' + t.note : ''))), num(i.amt, i.sg === '+' ? 'pos' : i.sg === '-' ? 'negc' : ''), h('button', { class: 'x', title: 'حذف', onclick: e => { e.stopPropagation(); if (confirm('این ثبت حذف شود؟')) deleteTx(t.id); } }, '✕')); })));
+    listBox.append(h('div', { class: 'card list' }, arr.slice(0, RF.n).map(t => { const i = txInfo(t); return h('div', { class: 'it', style: 'cursor:pointer', onclick: () => txSheet(t) }, h('span', null, i.ic), h('div', { class: 'm' }, h('b', null, i.title), h('span', { class: 'sm mut' }, C.fmtDate(t.date) + (i.sub ? ' • ' + i.sub : '') + (t.note && !i.sub.includes(t.note) ? ' • ' + t.note : '') + (t.receipt ? ' • 📎 رسید' : ''))), num(i.amt, i.sg === '+' ? 'pos' : i.sg === '-' ? 'negc' : ''), h('button', { class: 'x', title: 'حذف', onclick: e => { e.stopPropagation(); if (confirm('این ثبت حذف شود؟')) deleteTx(t.id); } }, '✕')); })));
     if (arr.length > RF.n) listBox.append(h('button', { class: 'btn sec sm', style: 'margin-top:-4px', onclick: () => { RF.n += 60; draw(); } }, 'نمایش بیشتر (' + C.toFa(arr.length - RF.n) + ' مورد دیگر)'));
   };
   inp.addEventListener('input', () => { RF.q = inp.value; RF.n = 40; draw(); });
@@ -889,20 +893,89 @@ function renderSettings(R) {
 /* ---------- پشتیبان ---------- */
 async function shareOrDownload(file, title) {
   if (navigator.canShare && navigator.canShare({ files: [file] })) { try { await navigator.share({ files: [file], title }); return 'shared'; } catch (e) { if (e && e.name === 'AbortError') return false; } }
-  const a = h('a', { href: URL.createObjectURL(file), download: file.name }); document.body.append(a); a.click(); a.remove(); return 'downloaded';
+  const url = URL.createObjectURL(file);
+  const a = h('a', { href: url, download: file.name }); document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 30000);
+  return 'downloaded';
 }
-async function exportBackup() {
-  const file = new File([JSON.stringify(S)], 'accounting-backup-' + today() + '.json', { type: 'application/json' });
+async function sendBackup(file) {
   const r = await shareOrDownload(file, 'پشتیبان حسابداری');
   // در برنامه‌ی نصب‌شده روی آیفون، دانلود معمولاً جایی ذخیره نمی‌شود؛ فقط اشتراک موفق حساب است
   if (r === 'shared' || (r === 'downloaded' && !navigator.standalone)) { S.settings.lastBackup = today(); S.settings.lastBackupAt = Date.now(); save(true); render(); toast('پشتیبان گرفته شد ✓ فایل را در Files یا iCloud نگه دار.'); }
   else if (r === 'downloaded') toast('اگر فایل ذخیره نشد، برنامه را در Safari باز کن و دوباره پشتیبان بگیر.', null, null, 6000);
 }
+function fileDataURL(blob) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result);
+    reader.onerror = () => reject(reader.error);
+    reader.readAsDataURL(blob);
+  });
+}
+function exportBackup() {
+  const state = JSON.parse(JSON.stringify(S));
+  const ids = [...receiptIds(state)];
+  const file = () => new File([JSON.stringify(state)], 'accounting-backup-' + today() + '.json', { type: 'application/json' });
+  if (!ids.length) { sendBackup(file()); return; }
+  // فایل پیش از لمس دکمه آماده می‌شود تا در آیفون بتوان آن را با همان لمس فرستاد.
+  sheet('پشتیبان حسابداری', (b, close) => {
+    let backup;
+    const status = h('div', { class: 'sm mut', role: 'status' }, 'در حال آماده‌سازی پشتیبان همراه عکس‌ها…');
+    const send = h('button', { class: 'btn', disabled: true, onclick: () => { close(); sendBackup(backup); } }, 'ذخیره یا ارسال پشتیبان');
+    b.append(status, send);
+    (async () => {
+      try {
+        state.receiptFiles = [];
+        for (const id of ids) {
+          const blob = await IDB.get('imgs', id);
+          if (!blob) { status.textContent = 'یکی از عکس‌های رسید روی دستگاه پیدا نشد.'; return; }
+          state.receiptFiles.push([id, await fileDataURL(blob)]);
+        }
+        backup = file();
+        status.textContent = 'پشتیبان با ' + C.toFa(ids.length) + ' عکس آماده است.';
+        send.disabled = false;
+      } catch (e) { status.textContent = 'ساخت پشتیبان همراه عکس‌ها ممکن نبود.'; }
+    })();
+  });
+}
+function restoreReceiptFiles(data, state) {
+  const ids = receiptIds(state);
+  if (!ids.size) return [];
+  const files = new Map(data.receiptFiles);
+  const remap = new Map();
+  const entries = [];
+  for (const id of ids) {
+    const url = files.get(id);
+    const prefix = 'data:image/jpeg;base64,';
+    if (typeof url !== 'string' || !url.startsWith(prefix)) throw new Error('Missing receipt photo');
+    const bytes = Uint8Array.from(atob(url.slice(prefix.length)), ch => ch.charCodeAt(0));
+    if (bytes[0] !== 255 || bytes[1] !== 216 || bytes[2] !== 255) throw new Error('Invalid receipt image');
+    const next = receiptId();
+    remap.set(id, next); entries.push([next, new Blob([bytes], { type: 'image/jpeg' })]);
+  }
+  state.tx.forEach(t => { if (t.receipt) t.receipt = remap.get(t.receipt); });
+  return entries;
+}
 function importBackup() {
-  const inp = h('input', { type: 'file', accept: '.json,application/json', onchange: () => {
-    const f = inp.files[0]; if (!f) return; const rd = new FileReader();
-    rd.onload = () => { try { const d = JSON.parse(rd.result); if (!d || !Array.isArray(d.accounts) || !Array.isArray(d.tx)) throw 0; if (confirm('اطلاعات فعلی با این پشتیبان جایگزین شود؟')) { S = C.migrate(d); save(); render(); toast('بازگردانی شد'); } } catch (e) { toast('این فایل پشتیبان معتبر نیست.'); } };
-    rd.readAsText(f);
+  const inp = h('input', { type: 'file', accept: '.json,application/json', onchange: async () => {
+    const f = inp.files[0]; if (!f) return;
+    let state, entries;
+    try {
+      const data = JSON.parse(await f.text());
+      if (!data || !Array.isArray(data.accounts) || !Array.isArray(data.tx)) throw new Error('Invalid backup');
+      state = C.migrate(data);
+      entries = restoreReceiptFiles(data, state);
+      delete state.receiptFiles;
+    } catch (e) { toast('این فایل پشتیبان معتبر نیست.'); return; }
+    if (!confirm('اطلاعات فعلی با این پشتیبان جایگزین شود؟')) return;
+    const previous = S;
+    const editedAt = S.settings.editedAt;
+    try { if (entries.length) await IDB.putImages(entries); }
+    catch (e) { toast('بازیابی عکس‌های پشتیبان ممکن نبود.'); return; }
+    if (S !== previous || S.settings.editedAt !== editedAt) { toast('اطلاعات تغییر کرد. دوباره بازگردانی کن.'); return; }
+    S = state;
+    if (!save()) { S = previous; return; }
+    render(); toast('بازگردانی شد');
   } }); inp.click();
 }
 async function exportCSV() {
@@ -912,7 +985,7 @@ async function exportCSV() {
   await shareOrDownload(new File([csv], 'accounting-' + today() + '.csv', { type: 'text/csv' }), 'حسابداری');
 }
 
-/* ---------- انبار IndexedDB: نسخه‌های خودکار (و بعداً عکس‌ها) ---------- */
+/* ---------- انبار IndexedDB: نسخه‌های خودکار و عکس‌ها ---------- */
 const IDB = (() => {
   let p = null;
   const open = () => p || (p = new Promise((res, rej) => {
@@ -928,22 +1001,125 @@ const IDB = (() => {
   return {
     get: (st, k) => tx(st, 'readonly', s => s.get(k)),
     put: (st, k, v) => tx(st, 'readwrite', s => { s.put(v, k); }),
+    putImages: entries => tx('imgs', 'readwrite', s => { entries.forEach(([id, blob]) => s.put(blob, id)); }),
     del: (st, k) => tx(st, 'readwrite', s => { s.delete(k); }),
     keys: st => tx(st, 'readonly', s => s.getAllKeys()),
   };
 })();
+
+/* ---------- عکس رسید هر ثبت ---------- */
+const receiptId = () => Date.now() + '-' + C.uid();
+const receiptIds = state => new Set(state.tx.map(t => t.receipt).filter(Boolean));
+async function shrinkReceipt(file) {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = new Image();
+    await new Promise((resolve, reject) => { img.onload = resolve; img.onerror = reject; img.src = url; });
+    const scale = Math.min(1, 1600 / Math.max(img.naturalWidth, img.naturalHeight));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(img.naturalWidth * scale));
+    canvas.height = Math.max(1, Math.round(img.naturalHeight * scale));
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+    const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', 0.86));
+    if (!blob) throw new Error('JPEG encoding failed');
+    return blob;
+  } finally { URL.revokeObjectURL(url); }
+}
+function receiptField(t) {
+  const actions = h('div', { class: 'btns' });
+  const status = h('div', { class: 'sm mut', role: 'status' });
+  const picker = h('input', { type: 'file', accept: 'image/*', hidden: true });
+  const box = field('عکس رسید یا فیش', picker, actions, status);
+  let busy = false;
+  const isOpen = () => S.tx.includes(t) && box.closest('.ov')?.classList.contains('open');
+  const updateReceipt = id => {
+    const old = t.receipt;
+    if (id) t.receipt = id; else delete t.receipt;
+    if (!save()) { if (old) t.receipt = old; else delete t.receipt; return false; }
+    render();
+    return true;
+  };
+  const view = async () => {
+    const id = t.receipt;
+    try {
+      const blob = await IDB.get('imgs', id);
+      if (!isOpen() || t.receipt !== id) return;
+      if (!blob) { status.textContent = 'این عکس روی دستگاه پیدا نشد.'; return; }
+      sheet('عکس رسید', b => {
+        const url = URL.createObjectURL(blob);
+        const img = h('img', { class: 'receipt-image', alt: 'عکس رسید یا فیش واریزی', src: url });
+        const release = () => URL.revokeObjectURL(url);
+        img.addEventListener('load', release, { once: true });
+        img.addEventListener('error', release, { once: true });
+        b.append(img);
+        return hidden => { if (!hidden) release(); };
+      });
+    } catch (e) { status.textContent = 'باز کردن عکس ممکن نبود.'; }
+  };
+  const draw = () => {
+    box.setAttribute('aria-busy', String(busy));
+    actions.replaceChildren(
+      h('button', { class: 'btn sec sm', disabled: busy, onclick: () => picker.click() }, t.receipt ? 'تعویض عکس' : 'افزودن عکس'),
+      t.receipt ? h('button', { class: 'btn sec sm', disabled: busy, onclick: view }, 'دیدن عکس') : '',
+      t.receipt ? h('button', { class: 'btn sec sm negc', disabled: busy, onclick: () => {
+        if (confirm('عکس این ثبت حذف شود؟') && updateReceipt('')) { status.textContent = 'عکس حذف شد.'; draw(); }
+      } }, 'حذف عکس') : '');
+  };
+  picker.addEventListener('change', async () => {
+    const file = picker.files[0]; picker.value = '';
+    if (!file || busy || !isOpen()) return;
+    const old = t.receipt;
+    busy = true; draw(); status.textContent = 'در حال آماده‌سازی عکس…';
+    try {
+      const blob = await shrinkReceipt(file);
+      if (!isOpen() || t.receipt !== old) return;
+      const id = receiptId();
+      await IDB.put('imgs', id, blob);
+      if (!isOpen() || t.receipt !== old) return;
+      status.textContent = updateReceipt(id) ? 'عکس ذخیره شد.' : 'عکس ذخیره نشد.';
+    } catch (e) { status.textContent = 'عکس ذخیره نشد. یک عکس JPG یا PNG امتحان کن.'; }
+    finally { busy = false; draw(); }
+  });
+  draw();
+  return box;
+}
+
 const hasData = () => !!(S.tx.length || S.customers.length || S.cheques.length || S.debts.length || S.notes.length || S.accounts.some(a => +a.opening));
 let bkLater = false;
 // بنر پشتیبان: اگر از آخرین پشتیبان چیزی عوض شده و امروز هنوز پشتیبان نگرفته
 const needBackup = () => !bkLater && hasData() && S.settings.lastBackup !== today() && (!S.settings.lastBackup || (S.settings.editedAt || 0) > (S.settings.lastBackupAt || 0));
 const SNAP_KEEP = 7, isDayKey = k => /^\d{4}-\d{2}-\d{2}$/.test(k);
 const snapOf = () => ({ at: Date.now(), data: JSON.stringify(S), n: S.tx.length, c: S.customers.length });
+async function pruneReceipts(snapshotKeys) {
+  // عکس‌های جایگزین یا حذف‌شده تا وقتی نسخه‌ای به آن‌ها اشاره می‌کند باقی می‌مانند.
+  const ids = await IDB.keys('imgs');
+  if (!ids.length) return;
+  const keep = new Set();
+  for (const key of snapshotKeys) {
+    const snapshot = await IDB.get('snaps', key);
+    if (snapshot) receiptIds(JSON.parse(snapshot.data)).forEach(id => keep.add(id));
+  }
+  receiptIds(load()).forEach(id => keep.add(id));
+  receiptIds(S).forEach(id => keep.add(id));
+  const previous = new Map((await IDB.get('kv', 'unusedReceipts')) || []);
+  const now = Date.now(), cutoff = now - (SNAP_KEEP + 1) * 864e5, pending = [];
+  for (const id of ids) {
+    if (keep.has(id)) continue;
+    const since = previous.get(id) || now;
+    if (since < cutoff) await IDB.del('imgs', id);
+    else pending.push([id, since]);
+  }
+  if (pending.length || previous.size) await IDB.put('kv', 'unusedReceipts', pending);
+}
 async function dailySnap() {
   try {
-    if (!hasData()) return;
     const d = today(), keys = (await IDB.keys('snaps')).filter(isDayKey);
-    if (!keys.includes(d)) { await IDB.put('snaps', d, snapOf()); keys.push(d); }
-    for (const k of keys.sort().reverse().slice(SNAP_KEEP)) await IDB.del('snaps', k);
+    if (hasData() && !keys.includes(d)) { await IDB.put('snaps', d, snapOf()); keys.push(d); }
+    keys.sort().reverse();
+    for (const k of keys.slice(SNAP_KEEP)) await IDB.del('snaps', k);
+    await pruneReceipts(keys.slice(0, SNAP_KEEP));
   } catch (e) { /* مرورگر IndexedDB نداد؛ بقیه‌ی برنامه کار می‌کند */ }
 }
 function snapList() {
