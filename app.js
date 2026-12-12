@@ -4,6 +4,7 @@ const C = window.Core;
 const $ = s => document.querySelector(s);
 const KEY = 'accounting_v1';
 let S, tab = 'home', repYM = C.ym(C.todayISO()), search = '';
+const RF = { q: '', type: '', all: false, n: 40 }; // جستجو و فیلتر ثبت‌ها در گزارش
 const today = () => C.todayISO();
 
 /* ---------- ذخیره‌سازی ---------- */
@@ -669,12 +670,49 @@ function renderReport(R) {
   el.append(h('div', { class: 'card' }, kv('درآمد', m.income), kv('خرج', -m.spend), h('div', { class: 'kv' }, h('span', null, 'باقی‌مانده'), h('b', null, num(m.net, m.net >= 0 ? 'pos' : 'negc'))),
     m.income > 0 && m.spend > m.income ? h('div', { class: 'err', style: 'margin-top:6px' }, 'خرج این ماه از درآمدش بیشتر است.') : ''));
   const cl = (title, o) => { const e = Object.entries(o).sort((a, b) => b[1] - a[1]); if (!e.length) return ''; return [h('h2', null, title), h('div', { class: 'card' }, e.map(([k, v]) => h('div', { class: 'kv' }, h('span', null, k), h('b', null, num(v)))))]; };
-  el.append(cl('خرج‌ها به تفکیک', m.cats), cl('درآمدها', m.incomes));
+  el.append(...[].concat(cl('خرج‌ها به تفکیک', m.cats), cl('درآمدها', m.incomes)).filter(Boolean));
   el.append(h('h2', null, 'حساب‌ها'), h('div', { class: 'card' }, S.accounts.map(a => h('div', { class: 'kv' }, h('span', null, a.name), h('b', null, num(R.bal[a.id], R.bal[a.id] < 0 ? 'negc' : ''))))));
-  const rec = S.tx.slice().sort((a, b) => a.date < b.date ? 1 : a.date > b.date ? -1 : 0).slice(0, 40);
-  el.append(h('h2', null, 'آخرین ثبت‌ها'), h('div', { class: 'sm mut', style: 'margin:-4px 2px 8px' }, 'برای ویرایش روی هر ردیف بزن.'), rec.length ? h('div', { class: 'card list' }, rec.map(t => { const i = txInfo(t); return h('div', { class: 'it', style: 'cursor:pointer', onclick: () => txSheet(t) }, h('span', null, i.ic), h('div', { class: 'm' }, h('b', null, i.title), h('span', { class: 'sm mut' }, C.fmtDate(t.date) + (i.sub ? ' • ' + i.sub : ''))), num(i.amt, i.sg === '+' ? 'pos' : i.sg === '-' ? 'negc' : ''), h('button', { class: 'x', title: 'حذف', onclick: e => { e.stopPropagation(); if (confirm('این ثبت حذف شود؟')) deleteTx(t.id); } }, '✕')); })) : h('div', { class: 'empty' }, 'هنوز چیزی ثبت نشده.'));
+  el.append(txFinder());
   el.append(h('div', { class: 'btns', style: 'margin-top:10px' }, h('button', { class: 'btn sec', onclick: exportCSV }, 'خروجی جدول (CSV برای Excel)')));
   return el;
+}
+/* ---------- جستجو و فیلتر ثبت‌ها (در گزارش) ---------- */
+const TX_TYPES = [['', 'همه'], ['spend', 'خرج و خرید'], ['income', 'درآمد'], ['cust', 'مشتری‌ها'], ['transfer', 'انتقال']];
+const typeOf = t => ['expense', 'purchase', 'chq', 'dpay'].includes(t.t) ? 'spend' : t.t === 'income' ? 'income' : ['sale', 'cpay', 'copen', 'return'].includes(t.t) ? 'cust' : t.t === 'transfer' ? 'transfer' : '';
+function txMatch(t, q) {
+  if (!q) return true;
+  const i = txInfo(t), a = Math.round(txAmt(t) || 0);
+  const text = normQ([i.title, i.sub, t.note, t.cat, t.title, txCust(t), C.fmtDate(t.date)].filter(Boolean).join(' '));
+  if (text.includes(q)) return true;
+  const qd = q.replace(/[^\d]/g, ''); // جستجوی مبلغ: «۱۲۰۰۰۰» یا «۱۲۰٬۰۰۰»
+  return qd.length >= 2 && qd === q.replace(/[\s٬,]/g, '') && String(a).includes(qd);
+}
+function txFinder() {
+  const box = h('div'), listBox = h('div');
+  const inp = h('input', { class: 'search', type: 'search', placeholder: 'جستجو: اسم، مبلغ، دسته یا یادداشت…', value: RF.q });
+  const chips = h('div', { class: 'chips', style: 'flex-wrap:wrap;margin:0 0 8px' });
+  const drawChips = () => {
+    chips.innerHTML = '';
+    TX_TYPES.forEach(([k, l]) => chips.append(h('button', { class: 'chip' + (RF.type === k ? ' on' : ''), onclick: () => { RF.type = k; RF.n = 40; drawChips(); draw(); } }, l)));
+    chips.append(h('button', { class: 'chip' + (RF.all ? ' on' : ''), onclick: () => { RF.all = !RF.all; RF.n = 40; drawChips(); draw(); } }, RF.all ? '✓ همه‌ی ماه‌ها' : 'فقط ' + C.ymLabel(repYM)));
+  };
+  const draw = () => {
+    listBox.innerHTML = '';
+    const q = normQ(RF.q);
+    const arr = S.tx.filter(t => (RF.all || (t.date && C.ym(t.date) === repYM)) && (!RF.type || typeOf(t) === RF.type) && txMatch(t, q))
+      .sort((a, b) => a.date < b.date ? 1 : a.date > b.date ? -1 : 0);
+    if (!arr.length) { listBox.append(h('div', { class: 'empty' }, S.tx.length ? 'چیزی پیدا نشد.' : 'هنوز چیزی ثبت نشده.')); return; }
+    if (q || RF.type) {
+      const sum = arr.reduce((a, t) => a + (txAmt(t) || 0), 0);
+      listBox.append(h('div', { class: 'sm mut', style: 'margin:0 2px 8px' }, C.toFa(arr.length) + ' ثبت • جمع ', num(sum), ' تومان'));
+    }
+    listBox.append(h('div', { class: 'card list' }, arr.slice(0, RF.n).map(t => { const i = txInfo(t); return h('div', { class: 'it', style: 'cursor:pointer', onclick: () => txSheet(t) }, h('span', null, i.ic), h('div', { class: 'm' }, h('b', null, i.title), h('span', { class: 'sm mut' }, C.fmtDate(t.date) + (i.sub ? ' • ' + i.sub : '') + (t.note && !i.sub.includes(t.note) ? ' • ' + t.note : ''))), num(i.amt, i.sg === '+' ? 'pos' : i.sg === '-' ? 'negc' : ''), h('button', { class: 'x', title: 'حذف', onclick: e => { e.stopPropagation(); if (confirm('این ثبت حذف شود؟')) deleteTx(t.id); } }, '✕')); })));
+    if (arr.length > RF.n) listBox.append(h('button', { class: 'btn sec sm', style: 'margin-top:-4px', onclick: () => { RF.n += 60; draw(); } }, 'نمایش بیشتر (' + C.toFa(arr.length - RF.n) + ' مورد دیگر)'));
+  };
+  inp.addEventListener('input', () => { RF.q = inp.value; RF.n = 40; draw(); });
+  drawChips(); draw();
+  box.append(h('h2', null, 'ثبت‌ها'), inp, chips, h('div', { class: 'sm mut', style: 'margin:0 2px 8px' }, 'برای ویرایش روی هر ردیف بزن.'), listBox);
+  return box;
 }
 function renderSettings(R) {
   const el = h('div'); el.append(topBar('تنظیمات'));
