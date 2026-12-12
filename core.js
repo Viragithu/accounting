@@ -249,6 +249,21 @@
     return { income, spend, net: income - spend, count, cats, incomes };
   };
 
+  /* ---------- قول پرداخت نسیه ----------
+     هر نسیه می‌تواند تاریخ «قول داده کی بدهد» داشته باشد. قول عمل‌شده حساب می‌شود اگر
+     پول‌هایی که مشتری از روز آن نسیه به بعد داده، به مبلغ نسیه‌اش برسد (یا کل بدهی‌اش صاف شده باشد). */
+  C.promises = (S, today, R) => {
+    const out = [];
+    S.tx.filter(t => t.t === 'sale' && t.promise && t.cust).forEach(t => {
+      const c = S.customers.find(x => x.id === t.cust), r = R.cust[t.cust]; if (!c || !r || r.bal <= 0) return;
+      const owed = t.total - (t.paid || 0); if (owed <= 0) return;
+      const paidAfter = S.tx.filter(x => x.t === 'cpay' && x.cust === t.cust && x.date >= t.date).reduce((a, x) => a + x.amount, 0);
+      if (paidAfter >= owed) return;
+      out.push({ cust: c, sale: t, amount: Math.min(owed - paidAfter, r.bal), due: t.promise, days: C.diffDays(today, t.promise) });
+    });
+    return out.sort((a, b) => a.due < b.due ? -1 : a.due > b.due ? 1 : 0);
+  };
+
   /* ---------- دستیار ---------- */
   C.advice = (S, today, R) => {
     const out = []; const sh = C.fmtShort;
@@ -263,9 +278,13 @@
       if (R.total >= need) out.push({ lvl: 'ok', text: 'تا ۷ روز آینده ' + sh(need) + ' تعهد داری (' + names + '). موجودی‌ات کافی است.', act: 'obl' });
       else out.push({ lvl: 'bad', text: 'تا ۷ روز آینده ' + sh(need) + ' تعهد داری (' + names + ') ولی موجودی ' + sh(R.total) + ' است. ' + sh(need - R.total) + ' کم می‌آوری.', act: 'obl' });
     }
+    const prom = C.promises(S, today, R).filter(x => x.days <= 1);
+    const promised = new Set(prom.map(x => x.cust.id));
+    prom.slice(0, 4).forEach(x => out.push({ lvl: x.days < 0 ? 'bad' : 'warn', act: 'cust', id: x.cust.id,
+      text: x.cust.name + ' قول داده بود ' + (x.days < 0 ? C.fmtDateLong(x.due) + ' (' + C.toFa(-x.days) + ' روز پیش)' : x.days === 0 ? 'امروز' : 'فردا') + ' ' + sh(x.amount) + ' بدهد' + (x.days < 0 ? '؛ هنوز نداده.' : '.') }));
     const slow = S.customers.map(c => ({ c, r: R.cust[c.id] })).filter(x => x.r && x.r.bal > 0)
       .map(x => ({ c: x.c, bal: x.r.bal, days: C.diffDays(x.r.lastPay || x.r.first || today, today) }))
-      .filter(x => x.days >= 30).sort((a, b) => b.bal - a.bal).slice(0, 2);
+      .filter(x => x.days >= 30 && !promised.has(x.c.id)).sort((a, b) => b.bal - a.bal).slice(0, 2);
     slow.forEach(x => out.push({ lvl: 'warn', text: x.c.name + ' ' + C.toFa(x.days) + ' روز است پولی نداده؛ مانده ' + sh(x.bal) + '.', act: 'cust', id: x.c.id }));
     const m = R.month;
     if (m.income > 0 && m.spend > m.income) out.push({ lvl: 'warn', text: 'این ماه خرجت (' + sh(m.spend) + ') از درآمدت (' + sh(m.income) + ') بیشتر شده.', act: 'report' });

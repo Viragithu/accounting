@@ -94,6 +94,19 @@ function dateField(label, iso) {
   inp.addEventListener('input', upd); upd();
   return { el: field(label, inp, lab), get: () => C.parseDate(inp.value), set: v => { inp.value = C.fmtDate(v); upd(); } };
 }
+// تاریخ اختیاری (مثلاً قول پرداخت) با دکمه‌های سریع
+function optDateField(label, iso) {
+  const inp = h('input', { inputmode: 'numeric', value: iso ? C.fmtDate(iso) : '', placeholder: 'اختیاری، مثلاً ۱۴۰۵/۱۰/۱۵', autocomplete: 'off' });
+  const lab = h('div', { class: 'amtlab' });
+  const get = () => inp.value.trim() ? C.parseDate(inp.value) || false : null;
+  const upd = () => { const d = get(); lab.textContent = d ? C.fmtDateLong(d) + ' (' + C.relDays(C.diffDays(today(), d)) + ')' : d === false ? 'تاریخ درست نیست (مثلاً ۱۴۰۵/۱۰/۱۵)' : ''; lab.style.color = d === false ? 'var(--bad)' : ''; };
+  const set = v => { inp.value = v ? C.fmtDate(v) : ''; upd(); };
+  inp.addEventListener('input', upd); upd();
+  const chips = h('div', { class: 'chips', style: 'flex-wrap:wrap' },
+    [['یک هفته', () => C.addDays(today(), 7)], ['دو هفته', () => C.addDays(today(), 14)], ['یک ماه', () => C.addMonths(today(), 1)], ['پاک', () => null]].map(([n, f]) =>
+      h('button', { type: 'button', class: 'chip', onclick: () => set(f()) }, n)));
+  return { el: field(label, inp, chips, lab), get };
+}
 function selectEl(opts, val) { return h('select', null, opts.map(o => h('option', { value: o.v, selected: o.v === val }, o.t))); }
 function seg(opts, val, on) {
   let cur = val; const el = h('div', { class: 'seg' });
@@ -166,7 +179,7 @@ function deleteTx(id) {
 function txInfo(t) {
   const cn = txCust(t);
   switch (t.t) {
-    case 'sale': return { ic: '＋', title: (t.total > (t.paid || 0) ? 'نسیه' : 'فروش') + (cn ? ' به ' + cn : ''), sub: (t.total > (t.paid || 0) ? 'نسیه ' + C.fmtShort(t.total - (t.paid || 0)) + ' • ' : '') + (t.paid ? accName(t.acc) : '') + (t.channel && t.channel !== 'in' ? ' • ' + chanName(t.channel) : ''), amt: t.total, sg: '+' };
+    case 'sale': return { ic: '＋', title: (t.total > (t.paid || 0) ? 'نسیه' : 'فروش') + (cn ? ' به ' + cn : ''), sub: (t.total > (t.paid || 0) ? 'نسیه ' + C.fmtShort(t.total - (t.paid || 0)) + ' • ' : '') + (t.paid ? accName(t.acc) : '') + (t.channel && t.channel !== 'in' ? ' • ' + chanName(t.channel) : '') + (t.promise && t.total > (t.paid || 0) ? ' • قول: ' + C.fmtDateLong(t.promise) : ''), amt: t.total, sg: '+' };
     case 'cpay': return { ic: '⇣', title: 'دریافت از ' + cn, sub: accName(t.acc), amt: t.amount, sg: '+' };
     case 'return': return { ic: '↩', title: 'برگشت کالا' + (cn ? ' از ' + cn : ''), sub: t.mode === 'credit' ? 'از بدهی مشتری کم شد' : 'پرداخت از ' + accName(t.acc), amt: t.amount, sg: '-' };
     case 'copen': return { ic: '📒', title: 'مانده‌ی قبلی ' + cn, sub: '', amt: t.amount, sg: '0' };
@@ -192,9 +205,10 @@ function saleSheet(pre) {
     const accF = field('پولی که داد به کدام حساب رفت؟', acc);
     const cp = custPick(pre, false, 'مشتری');
     const date = dateField('تاریخ'); const note = textIn('یادداشت (مثلاً چی برد)');
+    const prom = optDateField('قول داده کی بدهد؟');
     const err = errBox();
     function sync() { paid.el.style.display = mode === 'part' ? '' : 'none'; accF.style.display = mode === 'none' ? 'none' : ''; }
-    b.append(total.el, field('پرداخت', modeSeg.el), paid.el, accF, cp.el, date.el, field('یادداشت', note), err,
+    b.append(total.el, field('پرداخت', modeSeg.el), paid.el, accF, cp.el, date.el, prom.el, field('یادداشت', note), err,
       h('button', {
         class: 'btn', onclick: () => {
           const tot = total.get(); const d = date.get(); err.textContent = '';
@@ -203,11 +217,12 @@ function saleSheet(pre) {
           const p = mode === 'none' ? 0 : paid.get();
           if (mode === 'part' && (p <= 0 || p >= tot)) { err.textContent = 'مبلغی که داد باید کمتر از مبلغ کل و بیشتر از صفر باشد.'; return; }
           if (!cp.has()) { err.textContent = 'مشتری را انتخاب کن.'; return; }
+          const pr = prom.get(); if (pr === false) { err.textContent = 'تاریخ قول درست نیست.'; return; }
           const cid = cp.get() || null;
           const c = S.customers.find(x => x.id === cid);
           if (c && c.limit > 0) { const R = C.compute(S, today()); const nb = (R.cust[c.id] ? R.cust[c.id].bal : 0) + tot - p; if (nb > c.limit && !confirm('با این فروش، بدهی ' + c.name + ' از سقف اعتبارش (' + C.fmtShort(c.limit) + ') بیشتر می‌شود. ثبت شود؟')) return; }
           rememberAcc('sale', acc.value); close();
-          addTx({ t: 'sale', date: d, total: tot, paid: p, acc: acc.value, cust: cid, note: note.value.trim() }, 'نسیه ' + C.fmtShort(tot - p) + ' برای ' + custName(cid) + ' ثبت شد');
+          addTx({ t: 'sale', date: d, total: tot, paid: p, acc: acc.value, cust: cid, note: note.value.trim(), promise: pr || undefined }, 'نسیه ' + C.fmtShort(tot - p) + ' برای ' + custName(cid) + ' ثبت شد');
         },
       }, 'ثبت نسیه'));
     sync();
@@ -413,6 +428,7 @@ function txSheet(t, back) {
     const amtLabel = { sale: 'مبلغ کل', cpay: 'مبلغی که داد', copen: 'بدهی قبلی', income: 'مبلغ', expense: 'مبلغ', transfer: 'مبلغ', dpay: 'مبلغ پرداخت', return: 'مبلغ' }[k] || 'مبلغ';
     const amt = fixedAmt ? null : moneyField(amtLabel, isSale ? t.total : t.amount);
     const paid = isSale ? moneyField('چقدرش را همان موقع داد؟ (اگر همه نسیه بود خالی بگذار)', t.paid || 0) : null;
+    const prom = isSale ? optDateField('قول داده کی بدهد؟', t.promise) : null;
     const accKey = ['sale', 'cpay', 'income', 'expense', 'chq', 'dpay'].includes(k) || (k === 'return' && t.mode !== 'credit') || (k === 'purchase' && t.cash) ? 'acc' : null;
     const acc = selectEl(accOpts(), t.acc || S.accounts[0].id);
     const from = k === 'transfer' ? selectEl(accOpts(), t.from) : null, to = k === 'transfer' ? selectEl(accOpts(), t.to) : null;
@@ -425,7 +441,7 @@ function txSheet(t, back) {
       title ? field('عنوان', title) : '', kind ? field('نوع خرید', kind.el) : '',
       amt ? amt.el : '', paid ? paid.el : '', cat ? field('برای چی؟', cat) : '',
       accKey ? field(accLabel, acc) : '', from ? field('از', from) : '', to ? field('به', to) : '',
-      date.el, ['sale', 'cpay', 'income', 'expense'].includes(k) ? field('یادداشت', note) : '',
+      date.el, prom ? prom.el : '', ['sale', 'cpay', 'income', 'expense'].includes(k) ? field('یادداشت', note) : '',
       fixedAmt ? h('div', { class: 'sm mut', style: 'margin-bottom:10px' }, k === 'purchase' ? 'مبلغ خرید، چک‌ها و قسط‌هایش اینجا عوض نمی‌شود. اگر مبلغ اشتباه است، این خرید را حذف و دوباره ثبت کن.' : 'مبلغ چک از خود چک می‌آید؛ برای عوض کردنش چک را در «تعهدات» ویرایش کن.') : '',
       err,
       h('button', {
@@ -434,6 +450,8 @@ function txSheet(t, back) {
           if (amt && !a) { err.textContent = 'مبلغ را بنویس.'; return; }
           if (!d) { err.textContent = 'تاریخ درست نیست.'; return; }
           if (isSale && (p < 0 || p > a)) { err.textContent = 'پرداختی نباید از مبلغ کل بیشتر باشد.'; return; }
+          const pr = prom ? prom.get() : null; if (pr === false) { err.textContent = 'تاریخ قول درست نیست.'; return; }
+          if (prom) { if (pr) t.promise = pr; else delete t.promise; }
           if (from && from.value === to.value) { err.textContent = 'مبدأ و مقصد یکی است.'; return; }
           if (isSale) { t.total = a; t.paid = p; } else if (amt) t.amount = a;
           if (accKey) t.acc = acc.value;
