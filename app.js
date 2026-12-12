@@ -116,8 +116,20 @@ const errBox = () => h('div', { class: 'err' });
 const sleep0 = f => setTimeout(f, 0);
 
 /* ---------- ثبت و حذف ---------- */
+// ثبت تکراری: همان نوع، همان روز، همان مبلغ و همان مشتری/دسته/عنوان
+const txAmt = t => t.t === 'sale' || t.t === 'purchase' ? t.total : t.amount;
+const sameTx = (a, b) => a.t === b.t && a.date === b.date && txAmt(a) === txAmt(b) && (a.cust || '') === (b.cust || '') && (a.cat || '') === (b.cat || '') && (a.title || '') === (b.title || '') && (a.debt || '') === (b.debt || '') && (a.from || '') === (b.from || '');
 function addTx(t, msg) {
-  t.id = t.id || C.uid(); t.date = t.date || today(); S.tx.push(t); save(); render();
+  t.id = t.id || C.uid(); t.date = t.date || today();
+  if (t.t !== 'chq' && S.tx.some(x => sameTx(x, t))) {
+    const i = txInfo(t);
+    if (!confirm('«' + i.title + '» با مبلغ ' + C.fmt(txAmt(t)) + ' تومان در همین روز قبلاً ثبت شده.\nدوباره ثبت شود؟')) {
+      // خرید: چک‌ها و بدهی‌ای که همراهش ساخته شده بود هم برداشته شود
+      if (t.t === 'purchase') { S.cheques = S.cheques.filter(c => c.purchase !== t.id); S.debts = S.debts.filter(d => d.purchase !== t.id); }
+      save(); render(); toast('ثبت نشد (تکراری بود)'); return;
+    }
+  }
+  S.tx.push(t); save(); render();
   toast(msg || 'ثبت شد', () => deleteTx(t.id));
 }
 function deleteTx(id) {
@@ -328,6 +340,8 @@ function customerForm(c) {
           save(); close(); render(); toast('ذخیره شد');
         }
         else {
+          const nm = normQ(name.value);
+          if (S.customers.some(x => normQ(x.name) === nm) && !confirm('مشتری‌ای به اسم «' + name.value.trim() + '» از قبل داری. یک مشتری جدید با همین اسم ساخته شود؟')) return;
           const n = { id: C.uid(), name: name.value.trim(), phone: phone.value.trim(), note: note.value.trim(), limit: limit.get() }; S.customers.push(n);
           if (open && open.get()) S.tx.push({ id: C.uid(), t: 'copen', date: today(), amount: open.get(), cust: n.id });
           save(); close(); render(); toast('مشتری اضافه شد');
