@@ -401,6 +401,98 @@ function statement(c, R) {
   rows.slice(-12).forEach(t => { const i = txInfo(t); s += C.fmtDate(t.date) + '  ' + i.title.replace(c.name, '').trim() + '  ' + C.fmt(custEffect(t)) + '\n'; });
   return s + '------------\nمانده: ' + C.fmt(R.cust[c.id].bal) + ' تومان';
 }
+/* ---------- صورت‌حساب مرتب به شکل عکس (برای واتساپ و…) ---------- */
+function statementRows(c) {
+  const all = S.tx.filter(t => t.cust === c.id && (custEffect(t) !== 0 || t.t === 'sale')).sort((a, b) => a.date < b.date ? -1 : a.date > b.date ? 1 : 0);
+  let run = 0; const rows = all.map(t => { const e = custEffect(t); run += e;
+    const d = t.t === 'copen' ? 'مانده‌ی قبلی' : t.t === 'cpay' ? 'پرداخت' : t.t === 'return' ? 'برگشت کالا' : t.t === 'sale' ? (t.paid ? 'خرید ' + C.fmtShort(t.total) + '، ' + C.fmtShort(t.paid) + ' نقد داد' : 'نسیه') : txInfo(t).title;
+    return { date: t.date, desc: d, note: t.note || '', e, run }; });
+  const MAX = 30;
+  if (rows.length > MAX) { const cut = rows.length - MAX, prev = rows[cut - 1].run; return [{ date: rows[cut].date, desc: 'مانده از قبل (' + C.toFa(cut) + ' مورد)', note: '', e: prev, run: prev, carry: true }].concat(rows.slice(cut)); }
+  return rows;
+}
+const FONT = '"Vazirmatn","IRANSans",system-ui,-apple-system,"Geeza Pro",Tahoma,sans-serif';
+function statementCanvas(c) {
+  const rows = statementRows(c), bal = C.compute(S, today()).cust[c.id].bal, owner = (S.settings.owner || '').trim();
+  const W = 1080, P = 56, headH = owner ? 200 : 150;
+  const x = document.createElement('canvas').getContext('2d');
+  const setF = (size, weight) => { x.font = (weight || 400) + ' ' + size + 'px ' + FONT; };
+  // ستون‌ها از راست: تاریخ، شرح، مبلغ، مانده
+  const cols = { date: W - P, desc: W - P - 170, amt: P + 450, run: P + 210 };
+  const descW = cols.desc - cols.amt - 30;
+  const wrap = (t, size, w, max, wt) => { setF(size, wt); const out = []; let line = '';
+    for (const wd of t.split(/\s+/)) { const tr = line ? line + ' ' + wd : wd; if (x.measureText(tr).width <= w || !line) line = tr; else { out.push(line); line = wd; } }
+    if (line) out.push(line);
+    if (out.length > max) { out.length = max; out[max - 1] += ' …'; }
+    return out.map(l => { while (l.length > 1 && x.measureText(l).width > w) l = l.slice(0, -2) + '…'; return l; }); };
+  rows.forEach(r => { r.lines = wrap(r.desc, 28, descW, 2, 600); r.nlines = r.note ? wrap(r.note, 23, descW, 3) : []; r.h = 64 + (r.lines.length - 1) * 36 + r.nlines.length * 32; });
+  const bodyH = rows.length ? rows.reduce((a, r) => a + r.h, 0) : 80;
+  const H = headH + 140 + 62 + bodyH + 230;
+  const cv = document.createElement('canvas'); cv.width = W; cv.height = H;
+  const g = cv.getContext('2d');
+  const txt = (t, px, py, size, color, weight, align, ltr, width = W - 2 * P) => { g.direction = ltr ? 'ltr' : 'rtl'; g.font = (weight || 400) + ' ' + size + 'px ' + FONT; g.fillStyle = color; g.textAlign = align || 'right'; g.fillText(t, px, py, width); };
+  g.fillStyle = '#fff'; g.fillRect(0, 0, W, H);
+  g.fillStyle = '#0f766e'; g.fillRect(0, 0, W, headH);
+  txt('صورت‌حساب', W - P, 92, 54, '#fff', 800);
+  if (owner) txt(owner, W - P, 152, 32, '#ccfbf1', 600);
+  txt(C.fmtDateLong(today()), P, 92, 30, '#ccfbf1', 500, 'left');
+  let y = headH + 75;
+  txt(c.name, W - P, y, 44, '#1c2822', 800, 'right', false, c.phone ? 700 : W - 2 * P);
+  if (c.phone) txt(C.toFa(c.phone), P, y, 30, '#6b7a72', 400, 'left', true);
+  y += 65;
+  g.fillStyle = '#eef3f0'; g.fillRect(P - 16, y - 42, W - 2 * P + 32, 62);
+  txt('تاریخ', cols.date, y, 26, '#6b7a72', 700); txt('شرح', cols.desc, y, 26, '#6b7a72', 700);
+  txt('مبلغ', cols.amt, y, 26, '#6b7a72', 700, 'right'); txt('مانده', cols.run, y, 26, '#6b7a72', 700, 'right');
+  y += 20;
+  if (!rows.length) txt('هنوز حرکتی ثبت نشده.', W / 2, y + 50, 28, '#6b7a72', 400, 'center');
+  rows.forEach((r, i) => {
+    if (i % 2) { g.fillStyle = '#f6f8f7'; g.fillRect(P - 16, y, W - 2 * P + 32, r.h); }
+    const by = y + 43;
+    txt(C.fmtDate(r.date), cols.date, by, 27, '#1c2822', 500);
+    r.lines.forEach((l, k) => txt(l, cols.desc, by + k * 36, 28, '#1c2822', 600));
+    r.nlines.forEach((l, k) => txt(l, cols.desc, by + (r.lines.length - 1) * 36 + 34 + k * 32, 23, '#6b7a72', 400));
+    const col = r.carry ? '#1c2822' : r.e > 0 ? '#b91c1c' : r.e < 0 ? '#15803d' : '#6b7a72';
+    if (!r.carry) txt((r.e > 0 ? '+' : r.e < 0 ? '−' : '') + C.fmt(Math.abs(r.e)), cols.amt, by, 28, col, 700, 'right', true, 210);
+    txt(C.fmt(r.run), cols.run, by, 28, '#1c2822', 600, 'right', true, 210);
+    y += r.h;
+  });
+  if (!rows.length) y += 80;
+  y += 40;
+  g.fillStyle = bal > 0 ? '#fee2e2' : bal < 0 ? '#dcfce7' : '#eef3f0'; g.beginPath(); (g.roundRect ? g.roundRect(P - 16, y, W - 2 * P + 32, 120, 24) : g.rect(P - 16, y, W - 2 * P + 32, 120)); g.fill();
+  txt(bal > 0 ? 'مانده‌ی بدهی' : bal < 0 ? 'طلب شما (پیش‌پرداخت)' : 'حساب صاف است', W - P + 4, y + 75, 36, '#1c2822', 700);
+  if (bal) txt(C.fmt(Math.abs(bal)) + ' تومان', P - 4, y + 77, 44, bal > 0 ? '#991b1b' : '#166534', 800, 'left');
+  txt('قرمز: اضافه به بدهی   •   سبز: کاهش بدهی', W / 2, H - 30, 22, '#6b7a72', 400, 'center');
+  return cv;
+}
+function statementSheet(c) {
+  sheet('صورت‌حساب ' + c.name, (b, close) => {
+    const img = h('img', { style: 'width:100%;border-radius:12px;border:1px solid var(--line);display:block;margin-bottom:12px', alt: 'صورت‌حساب' });
+    const draw = () => { img.src = statementCanvas(c).toDataURL('image/png'); };
+    const owner = textIn('اسم شما بالای صورت‌حساب (اختیاری)', S.settings.owner || '');
+    owner.addEventListener('change', () => { S.settings.owner = owner.value.trim(); save(true); draw(); });
+    const R = C.compute(S, today());
+    const sendImg = async () => {
+      const png = img.src.split(',')[1];
+      if (!png) { toast('عکس ساخته نشد'); return; }
+      const bytes = Uint8Array.from(atob(png), ch => ch.charCodeAt(0));
+      const r = await shareOrDownload(new File([bytes], 'صورت‌حساب ' + c.name + '.png', { type: 'image/png' }), 'صورت‌حساب ' + c.name);
+      if (r) toast(r === 'shared' ? 'فرستاده شد' : 'عکس ذخیره شد');
+    };
+    const sendText = async () => {
+      const text = statement(c, R);
+      try {
+        if (navigator.share) { await navigator.share({ text }); return; }
+        await navigator.clipboard.writeText(text); toast('متن صورت‌حساب کپی شد');
+      } catch (e) { if (e.name !== 'AbortError') toast('متن صورت‌حساب فرستاده نشد'); }
+    };
+    b.append(img, field('اسم شما', owner),
+      h('button', { class: 'btn', onclick: sendImg }, '📤 فرستادن عکس (واتساپ، تلگرام…)'), h('div', { style: 'height:8px' }),
+      h('button', { class: 'btn sec', onclick: sendText }, 'فرستادن به شکل متن'),
+      h('div', { class: 'sm mut', style: 'margin-top:8px' }, statementRows(c).some(r => r.carry) ? '۳۰ حرکت آخر نشان داده شده؛ قبلی‌ها در یک ردیف «مانده از قبل» جمع شده‌اند.' : ''));
+    if (document.fonts && document.fonts.status === 'loading') document.fonts.ready.then(draw);
+    draw();
+  });
+}
 const intlPhone = p => { p = C.normDigits(p).replace(/\D/g, ''); return p.startsWith('0') ? '98' + p.slice(1) : p; };
 function customerSheet(id) {
   const c = S.customers.find(x => x.id === id); if (!c) return;
@@ -411,7 +503,7 @@ function customerSheet(id) {
       h('div', { class: 'btns', style: 'margin-bottom:12px' },
         c.phone ? h('a', { class: 'btn sec sm', style: 'text-align:center;text-decoration:none', href: 'tel:' + c.phone }, 'تماس') : '',
         c.phone ? h('a', { class: 'btn sec sm', style: 'text-align:center;text-decoration:none', target: '_blank', rel: 'noopener', href: 'https://wa.me/' + intlPhone(c.phone) + '?text=' + encodeURIComponent(statement(c, R)) }, 'واتساپ (صورت‌حساب)') : '',
-        h('button', { class: 'btn sec sm', onclick: () => { const s = statement(c, R); if (navigator.share) navigator.share({ text: s }).catch(() => { }); else { navigator.clipboard && navigator.clipboard.writeText(s); toast('صورت‌حساب کپی شد'); } } }, 'ارسال'),
+        h('button', { class: 'btn sec sm', onclick: () => statementSheet(c) }, '🧾 صورت‌حساب'),
         h('button', { class: 'btn sec sm', onclick: () => { close(); customerForm(c); } }, 'ویرایش')));
     b.append(notesBox(c));
     const rows = S.tx.filter(t => t.cust === c.id).sort((a, b) => a.date < b.date ? 1 : -1);
