@@ -90,6 +90,7 @@ const defAcc = (kind, fb) => { const id = S.settings.lastAcc[kind] || fb; return
 const rememberAcc = (kind, id) => { S.settings.lastAcc[kind] = id; };
 const accName = id => (S.accounts.find(a => a.id === id) || { name: '؟' }).name;
 const custName = id => (S.customers.find(c => c.id === id) || {}).name || '';
+const txCust = t => custName(t.cust) || t.cn || ''; // cn: اسم مشتری‌ای که حذف شده
 const byName = (a, b) => a.name.localeCompare(b.name, 'fa');
 function custPick(pre, allowNone, label) {
   const sel = h('select', null,
@@ -135,7 +136,7 @@ function deleteTx(id) {
 
 /* ---------- شرح هر ثبت ---------- */
 function txInfo(t) {
-  const cn = custName(t.cust);
+  const cn = txCust(t);
   switch (t.t) {
     case 'sale': return { ic: '＋', title: (t.total > (t.paid || 0) ? 'نسیه' : 'فروش') + (cn ? ' به ' + cn : ''), sub: (t.total > (t.paid || 0) ? 'نسیه ' + C.fmtShort(t.total - (t.paid || 0)) + ' • ' : '') + (t.paid ? accName(t.acc) : '') + (t.channel && t.channel !== 'in' ? ' • ' + chanName(t.channel) : ''), amt: t.total, sg: '+' };
     case 'cpay': return { ic: '⇣', title: 'دریافت از ' + cn, sub: accName(t.acc), amt: t.amount, sg: '+' };
@@ -331,8 +332,21 @@ function customerForm(c) {
           save(); close(); render(); toast('مشتری اضافه شد');
         }
       },
-    }, 'ذخیره'));
+    }, 'ذخیره'), c ? h('div', null, h('div', { style: 'height:8px' }), h('button', { class: 'btn sec', style: 'color:var(--bad)', onclick: () => deleteCustomer(c, close) }, 'حذف مشتری')) : '');
   });
+}
+// حذف مشتری: پولی که داده در حساب‌ها و گزارش‌ها می‌ماند (با اسمش)، ولی بدهی قبلی و یادداشت‌هایش پاک می‌شود
+function deleteCustomer(c, close) {
+  const bal = C.compute(S, today()).cust[c.id].bal;
+  const msg = 'مشتری «' + c.name + '» حذف شود؟' + (bal > 0 ? '\nهنوز ' + C.fmt(bal) + ' تومان بدهکار است و این طلب هم پاک می‌شود.' : bal < 0 ? '\n' + C.fmt(-bal) + ' تومان طلبکار است.' : '') + '\nپول‌هایی که داده در حساب‌ها می‌ماند.';
+  if (!confirm(msg)) return;
+  const snap = JSON.stringify({ customers: S.customers, tx: S.tx, notes: S.notes });
+  S.customers = S.customers.filter(x => x.id !== c.id);
+  S.tx = S.tx.filter(t => !(t.t === 'copen' && t.cust === c.id));
+  S.tx.forEach(t => { if (t.cust === c.id) t.cn = c.name; });
+  S.notes = S.notes.filter(n => n.cust !== c.id);
+  save(); close(); render();
+  toast('مشتری حذف شد', () => { Object.assign(S, JSON.parse(snap)); save(); render(); });
 }
 const custEffect = t => t.t === 'sale' ? t.total - (t.paid || 0) : t.t === 'cpay' ? -t.amount : t.t === 'return' && t.mode === 'credit' ? -t.amount : t.t === 'copen' ? t.amount : 0;
 function statement(c, R) {
@@ -655,7 +669,7 @@ function importBackup() {
 }
 async function exportCSV() {
   const rows = [['تاریخ', 'نوع', 'شرح', 'مبلغ', 'حساب', 'مشتری']]; const T = { income: 'درآمد', sale: 'نسیه/فروش', cpay: 'دریافت', return: 'برگشت', copen: 'مانده قبلی', expense: 'خرج', purchase: 'خرید', chq: 'چک', dpay: 'پرداخت بدهی', transfer: 'انتقال' };
-  S.tx.slice().sort((a, b) => a.date < b.date ? -1 : 1).forEach(t => { const i = txInfo(t); rows.push([C.normDigits(C.fmtDate(t.date)), T[t.t] || t.t, i.title, Math.round(i.amt), accName(t.acc || t.from), custName(t.cust)]); });
+  S.tx.slice().sort((a, b) => a.date < b.date ? -1 : 1).forEach(t => { const i = txInfo(t); rows.push([C.normDigits(C.fmtDate(t.date)), T[t.t] || t.t, i.title, Math.round(i.amt), accName(t.acc || t.from), txCust(t)]); });
   const csv = '\ufeff' + rows.map(r => r.map(v => '"' + String(v).replace(/"/g, '""') + '"').join(',')).join('\n');
   await shareOrDownload(new File([csv], 'accounting-' + today() + '.csv', { type: 'text/csv' }), 'حسابداری');
 }
