@@ -104,6 +104,16 @@ nav button{position:relative}
 #lock input{max-width:220px;text-align:center;font-size:26px;letter-spacing:8px}
 .empty{text-align:center;color:var(--mut);padding:26px 10px;font-size:14.5px}
 .mn{display:flex;align-items:center;justify-content:space-between;margin-bottom:10px}.mn button{border:0;background:var(--chip);border-radius:50%;width:38px;height:38px;font-size:18px}.mn b{font-size:17px}
+.flow-chart h2{color:var(--ink)}
+.flow-legend,.flow-legend span{display:flex;align-items:center;gap:6px}
+.flow-legend{gap:14px;margin:0 2px 6px}.flow-legend .mut{margin-inline-start:auto}
+.flow-legend i{width:9px;height:9px;border-radius:3px}
+.flow-month{display:grid;grid-template-columns:5.25rem minmax(0,1fr);align-items:center;gap:8px;width:100%;padding:6px 5px;text-align:right;font-size:13px;border:0;border-radius:8px;background:transparent}
+.flow-month[aria-pressed=true]{background:var(--chip)}.flow-month:focus-visible{outline:2px solid var(--acc)}
+.flow-bars{display:grid;gap:2px}.flow-line{display:grid;grid-template-columns:minmax(0,1fr) var(--flow-value-width);align-items:center;gap:6px}.flow-line .num{white-space:nowrap}
+.flow-track{display:block;direction:rtl;height:8px;border-radius:5px;background:var(--line)}
+.flow-track span{display:block;height:100%;border-radius:inherit}
+.flow-income{background:var(--ok)}.flow-spend{background:var(--bad)}
 </style>
 </head>
 <body>

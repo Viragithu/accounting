@@ -798,12 +798,34 @@ function renderObl(R) {
   el.append(h('div', { class: 'sm mut', style: 'margin-top:8px' }, 'روی هر مورد بزن تا «پرداخت شد» را ثبت کنی.'));
   return el;
 }
+function cashFlowChart(firstMonth) {
+  const series = Array.from({ length: 6 }, (_, i) => {
+    const ym = C.ymShift(firstMonth, i);
+    const { income, spend } = C.monthStats(S, ym);
+    return { ym, income, spend };
+  });
+  const amounts = series.flatMap(m => [m.income, m.spend]);
+  const max = Math.max(1, ...amounts.map(Math.abs));
+  const digits = Math.max(...amounts.map(amount => C.fmt(amount).length));
+  const bar = (label, amount, kind) => h('span', { class: 'flow-line' },
+    h('span', { class: 'flow-track', 'aria-hidden': 'true' }, h('span', { class: kind, style: 'width:' + (Math.abs(amount) / max * 100) + '%' })),
+    h('span', { class: 'num', title: label + ' ' + C.fmt(amount) + ' تومان' }, C.fmt(amount)));
+  return h('section', { class: 'card flow-chart', 'aria-label': 'نمودار درآمد و خرج شش ماه اخیر', style: '--flow-value-width:' + (digits + 1) + 'ch' },
+    h('h2', null, 'درآمد و خرج ۶ ماه اخیر'),
+    h('div', { class: 'flow-legend sm' }, h('span', null, h('i', { class: 'flow-income' }), 'درآمد'), h('span', null, h('i', { class: 'flow-spend' }), 'خرج'), h('span', { class: 'mut' }, 'تومان')),
+    series.map(({ ym, income, spend }) => h('button', {
+      class: 'flow-month', 'aria-pressed': String(repYM === ym),
+      'aria-label': C.ymLabel(ym) + '، درآمد ' + C.fmt(income) + ' تومان، خرج ' + C.fmt(spend) + ' تومان',
+      onclick: () => { repYM = ym; render(); $('.flow-month[aria-pressed="true"]').focus({ preventScroll: true }); },
+    }, h('b', null, C.ymLabel(ym)), h('span', { class: 'flow-bars' }, bar('درآمد', income, 'flow-income'), bar('خرج', spend, 'flow-spend')))));
+}
 function renderReport(R) {
   const el = h('div'); const m = C.monthStats(S, repYM); el.append(topBar('گزارش'));
   el.append(h('div', { class: 'mn' }, h('button', { onclick: () => { repYM = C.ymShift(repYM, 1); render(); } }, '›'), h('b', null, C.ymLabel(repYM)), h('button', { onclick: () => { repYM = C.ymShift(repYM, -1); render(); } }, '‹')));
   const kv = (l, v, cls) => h('div', { class: 'kv' }, h('span', null, l), h('b', null, num(v, cls)));
   el.append(h('div', { class: 'card' }, kv('درآمد', m.income), kv('خرج', -m.spend), h('div', { class: 'kv' }, h('span', null, 'باقی‌مانده'), h('b', null, num(m.net, m.net >= 0 ? 'pos' : 'negc'))),
     m.income > 0 && m.spend > m.income ? h('div', { class: 'err', style: 'margin-top:6px' }, 'خرج این ماه از درآمدش بیشتر است.') : ''));
+  el.append(cashFlowChart(C.ymShift(R.ym, -5)));
   const cl = (title, o) => { const e = Object.entries(o).sort((a, b) => b[1] - a[1]); if (!e.length) return ''; return [h('h2', null, title), h('div', { class: 'card' }, e.map(([k, v]) => h('div', { class: 'kv' }, h('span', null, k), h('b', null, num(v)))))]; };
   el.append(...[].concat(cl('خرج‌ها به تفکیک', m.cats), cl('درآمدها', m.incomes)).filter(Boolean));
   el.append(h('h2', null, 'حساب‌ها'), h('div', { class: 'card' }, S.accounts.map(a => h('div', { class: 'kv' }, h('span', null, a.name), h('b', null, num(R.bal[a.id], R.bal[a.id] < 0 ? 'negc' : ''))))));
