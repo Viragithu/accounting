@@ -1,6 +1,6 @@
 'use strict';
 // نسخه را با هر تغییر فایل‌ها عوض کن تا گوشی نسخه‌ی جدید را بگیرد.
-const VER = 'accounting-v1.16.1';
+const VER = 'accounting-v1.17.0';
 const FILES = ['./', 'index.html', 'app.js', 'core.js', 'ziggurat.js', 'manifest.webmanifest', 'app-icon-192.png', 'app-icon-512.png', 'app-icon-apple.png'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(VER).then(c => c.addAll(FILES.map(f => new Request(f, { cache: 'reload' })))).then(() => self.skipWaiting())); });
 self.addEventListener('activate', e => {

@@ -360,9 +360,235 @@ function zigguratSupplierDetail(id, after) {
   });
 }
 
+/* ---------- کرایهٔ مغازه: قرارداد، عکس‌ها و ماه‌به‌ماه ---------- */
+let zigguratLeaseId = '';
+const leaseById = id => S.leases.find(lease => lease.id === id);
+const leaseName = lease => 'کرایهٔ ' + (lease.title || 'مغازه');
+
+// عکس را کوچک می‌کند و در انبار عکس‌ها می‌گذارد؛ عکسی که به ثبتی وصل نشود خودش بعداً پاک می‌شود.
+async function storePhoto(file, maxSide) {
+  const blob = await shrinkReceipt(file, maxSide);
+  const id = receiptId();
+  await IDB.put('imgs', id, blob);
+  return id;
+}
+function showPhoto(id, title, onDelete) {
+  IDB.get('imgs', id).then(blob => {
+    if (!blob) { toast('این عکس روی دستگاه پیدا نشد.'); return; }
+    sheet(title, (b, close) => {
+      const url = URL.createObjectURL(blob);
+      b.append(h('img', { class: 'receipt-image', alt: title, src: url }));
+      if (onDelete) b.append(h('div', { style: 'height:10px' }), zigguratButton('حذف این عکس', () => {
+        if (confirm('این عکس حذف شود؟') && onDelete()) close();
+      }, 'btn sec sm negc'));
+      return hidden => { if (!hidden) URL.revokeObjectURL(url); };
+    });
+  }).catch(() => toast('باز کردن عکس ممکن نبود.'));
+}
+function photoThumb(id, label, onclick) {
+  const img = h('img', { alt: label });
+  IDB.get('imgs', id).then(blob => {
+    if (!blob) { img.replaceWith(h('span', { class: 'sm mut' }, 'پیدا نشد')); return; }
+    const url = URL.createObjectURL(blob);
+    img.addEventListener('load', () => URL.revokeObjectURL(url), { once: true });
+    img.src = url;
+  }).catch(() => { });
+  return h('button', { type: 'button', class: 'lease-thumb', 'aria-label': label, onclick }, img);
+}
+// انتخاب عکس پیش از ذخیرهٔ ثبت (رسید پرداخت)
+function pendingPhoto(label) {
+  let id = '', busy = false;
+  const picker = h('input', { type: 'file', accept: 'image/*', hidden: true });
+  const status = h('div', { class: 'sm mut', role: 'status' });
+  const actions = h('div', { class: 'btns' });
+  const draw = () => actions.replaceChildren(
+    h('button', { type: 'button', class: 'btn sec sm', disabled: busy, onclick: () => picker.click() }, id ? 'تعویض عکس' : '📎 افزودن عکس'),
+    id ? photoThumb(id, label, () => showPhoto(id, label)) : '',
+    id ? h('button', { type: 'button', class: 'btn sec sm negc', disabled: busy, onclick: () => { id = ''; status.textContent = ''; draw(); } }, 'برداشتن') : '');
+  picker.addEventListener('change', async () => {
+    const file = picker.files[0]; picker.value = '';
+    if (!file || busy) return;
+    busy = true; draw(); status.textContent = 'در حال آماده‌سازی عکس…';
+    try { id = await storePhoto(file); status.textContent = 'عکس آماده است.'; }
+    catch (e) { status.textContent = 'عکس ذخیره نشد. یک عکس JPG یا PNG امتحان کن.'; }
+    finally { busy = false; draw(); }
+  });
+  draw();
+  return { el: field(label, picker, actions, status), get: () => id, busy: () => busy };
+}
+
+function zigguratLeaseForm(lease, renewFrom) {
+  const base = lease || renewFrom;
+  sheet(lease ? 'ویرایش قرارداد کرایه' : renewFrom ? 'تمدید قرارداد کرایه' : 'قرارداد کرایهٔ مغازه', (b, close) => {
+    const title = textIn('مثلاً مغازه یا انبار', base?.title || 'مغازه');
+    const landlord = textIn('نام صاحب‌ملک', base?.landlord);
+    const phone = h('input', { type: 'tel', value: base?.phone || '', autocomplete: 'off' });
+    const deposit = moneyField('مبلغ رهن (ودیعه)', base?.deposit);
+    const rent = moneyField(renewFrom ? 'کرایهٔ ماهانهٔ جدید' : 'کرایهٔ ماهانه', base?.rent);
+    const firstDay = lease?.start || renewFrom?.end || today();
+    const start = dateField('تاریخ شروع قرارداد', firstDay);
+    const end = dateField('تاریخ پایان قرارداد', lease?.end || C.addMonths(firstDay, 12));
+    const length = h('div', { class: 'chips', style: 'flex-wrap:wrap;margin:-6px 0 12px' },
+      [['۶ ماه', 6], ['یک‌ساله', 12], ['دو ساله', 24]].map(([label, n]) => h('button', { type: 'button', class: 'chip', onclick: () => {
+        const from = start.get(); if (from) end.set(C.addMonths(from, n));
+      } }, label)));
+    const day = h('input', { type: 'text', inputmode: 'numeric', value: base?.day ? C.toFa(base.day) : '', placeholder: 'خالی = همان روزِ شروع قرارداد' });
+    const note = h('textarea', { rows: 2, placeholder: 'مثلاً شرایط قرارداد، شارژ، قبض‌ها' }, lease?.note || '');
+    const err = errBox();
+    b.append(renewFrom ? h('div', { class: 'summary' }, 'قرارداد قبلی: ' + C.fmtDate(renewFrom.start) + ' تا ' + C.fmtDate(renewFrom.end) + ' · کرایه ' + zigguratMoney(renewFrom.rent)) : '',
+      field('عنوان', title), field('صاحب‌ملک', landlord), field('شماره تلفن صاحب‌ملک', phone),
+      deposit.el, rent.el, start.el, end.el, length, field('هر ماه چندم کرایه داده می‌شود؟', day),
+      field('یادداشت (اختیاری)', note), err,
+      zigguratButton('ذخیرهٔ قرارداد', () => {
+        const from = start.get(), to = end.get(), monthly = rent.get(), dd = day.value.trim() ? Math.round(C.num(day.value)) : 0;
+        if (monthly <= 0) { err.textContent = 'کرایهٔ ماهانه را بنویس.'; return; }
+        if (!from || !to) { err.textContent = 'تاریخ شروع و پایان را درست بنویس.'; return; }
+        if (to <= from) { err.textContent = 'پایان قرارداد باید بعد از شروعش باشد.'; return; }
+        if (to > C.addMonths(from, 60)) { err.textContent = 'مدت قرارداد حداکثر پنج سال باشد.'; return; }
+        if (day.value.trim() && (dd < 1 || dd > 31)) { err.textContent = 'روز پرداخت بین ۱ تا ۳۱ باشد.'; return; }
+        const next = { id: lease?.id || C.uid(), title: title.value.trim() || 'مغازه', landlord: landlord.value.trim(), phone: phone.value.trim(),
+          deposit: deposit.get(), rent: monthly, start: from, end: to, day: dd || undefined, note: note.value.trim(), photos: lease?.photos || [] };
+        if (lease) {
+          const yms = new Set(C.leaseMonths(next, S, today()).map(m => m.ym));
+          const outside = S.tx.filter(t => t.lease === lease.id && !yms.has(t.leaseYm));
+          if (outside.length) { err.textContent = C.toFa(outside.length) + ' پرداخت ثبت‌شده بیرون از این تاریخ‌ها می‌افتد. اول آن پرداخت‌ها را حذف کن.'; return; }
+        }
+        const leases = lease ? S.leases.map(item => item === lease ? next : item) : [...S.leases, next];
+        if (!saveZiggurat({ leases })) return;
+        zigguratLeaseId = next.id; close(); render(); toast(renewFrom ? 'قرارداد تمدید شد' : 'قرارداد ذخیره شد');
+      }, 'btn'),
+      lease ? h('div', null, h('div', { style: 'height:8px' }), zigguratButton('حذف قرارداد', () => {
+        if (S.tx.some(t => t.lease === lease.id)) { err.textContent = 'این قرارداد پرداخت ثبت‌شده دارد؛ اول پرداخت‌هایش را حذف کن.'; return; }
+        if (!confirm('این قرارداد و عکس‌هایش حذف شود؟')) return;
+        if (saveZiggurat({ leases: S.leases.filter(item => item !== lease) })) { zigguratLeaseId = ''; close(); render(); toast('قرارداد حذف شد'); }
+      }, 'btn sec sm negc')) : '');
+  });
+}
+
+function zigguratLeasePhotos(lease) {
+  const picker = h('input', { type: 'file', accept: 'image/*', multiple: true, hidden: true });
+  const status = h('div', { class: 'sm mut', role: 'status' });
+  const setPhotos = photos => {
+    const current = leaseById(lease.id); if (!current) return false;
+    return saveZiggurat({ leases: S.leases.map(item => item === current ? { ...current, photos } : item) });
+  };
+  const add = h('button', { type: 'button', class: 'lease-thumb lease-add', onclick: () => picker.click() }, '+', h('span', null, 'عکس'));
+  picker.addEventListener('change', async () => {
+    const files = [...picker.files]; picker.value = '';
+    if (!files.length) return;
+    add.disabled = true; status.textContent = 'در حال ذخیرهٔ ' + C.toFa(files.length) + ' عکس…';
+    const ids = [];
+    for (const file of files) { try { ids.push(await storePhoto(file, 2200)); } catch (e) { /* عکس خراب */ } }
+    add.disabled = false;
+    const current = leaseById(lease.id);
+    if (!ids.length || !current) { status.textContent = 'عکس ذخیره نشد. یک عکس JPG یا PNG امتحان کن.'; return; }
+    if (setPhotos([...(current.photos || []), ...ids])) { render(); toast(C.toFa(ids.length) + ' عکس قرارداد اضافه شد'); }
+  });
+  const photos = lease.photos || [];
+  return h('div', { class: 'field' }, h('label', null, 'عکس‌های قرارداد' + (photos.length ? ' (' + C.toFa(photos.length) + ')' : '')),
+    h('div', { class: 'lease-photos' }, photos.map((id, i) => {
+      const label = 'قرارداد · صفحهٔ ' + C.toFa(i + 1);
+      return photoThumb(id, label, () => showPhoto(id, label, () => {
+        const current = leaseById(lease.id);
+        if (!current || !setPhotos((current.photos || []).filter(x => x !== id))) return false;
+        render(); toast('عکس حذف شد'); return true;
+      }));
+    }), add), picker, status);
+}
+
+const rentStates = { paid: ['ok', 'پرداخت شد'], late: ['bad', 'دیرکرد'], part: ['warn', 'ناقص'], open: ['', 'مانده'] };
+function zigguratRentMonth(leaseId, ym) {
+  const lease = leaseById(leaseId); if (!lease) return;
+  const month = C.leaseMonths(lease, S, today()).find(m => m.ym === ym); if (!month) return;
+  sheet(leaseName(lease) + ' · ' + C.ymLabel(ym), (b, close) => {
+    const reopen = () => zigguratRentMonth(leaseId, ym);
+    const [cls, label] = rentStates[month.status];
+    b.append(h('div', { class: 'card' },
+      zigguratLine('سررسید', C.fmtDateLong(month.due) + ' (' + C.relDays(month.days) + ')'),
+      zigguratLine('کرایهٔ این ماه', zigguratMoney(lease.rent)),
+      zigguratLine('پرداخت شده', zigguratMoney(month.paid)),
+      zigguratLine('مانده', zigguratMoney(month.left)),
+      h('div', { style: 'margin-top:6px' }, h('span', { class: 'pill ' + cls }, label))));
+    if (month.payments.length) b.append(h('h2', null, 'پرداخت‌ها'), h('div', { class: 'card list project-list' }, month.payments.map(t =>
+      h('button', { type: 'button', class: 'it', onclick: () => { close(); txSheet(t, reopen); } },
+        h('span', { class: 'm' }, h('b', null, C.fmtDate(t.date) + ' · ' + accName(t.acc)),
+          h('span', { class: 'sm mut' }, t.receipt ? '📎 رسید دارد · برای دیدن یا تعویض بزن' : 'بدون رسید · برای افزودن عکس بزن')),
+        num(t.amount)))));
+    if (month.left <= 0) return;
+    const amount = moneyField(month.paid ? 'مبلغ باقی‌مانده' : 'مبلغ کرایه', month.left);
+    const account = accSelectWithWarn(defAcc('zigguratRent', defAcc('zigguratExpense', 'a_cash')), month.left);
+    const date = dateField('تاریخ پرداخت');
+    const receipt = pendingPhoto('عکس رسید یا فیش واریز');
+    const note = textIn('مثلاً کارت به کارت، شمارهٔ پیگیری');
+    const err = errBox();
+    b.append(h('h2', null, month.paid ? 'پرداخت بقیهٔ کرایه' : 'ثبت پرداخت'), amount.el, field('از کدام حساب؟', account.sel, account.w), date.el, receipt.el,
+      field('یادداشت (اختیاری)', note), err,
+      zigguratButton('ثبت پرداخت کرایه', () => {
+        const value = amount.get(), paidOn = date.get();
+        if (receipt.busy()) { err.textContent = 'صبر کن تا عکس ذخیره شود.'; return; }
+        if (value <= 0 || C.moneyRound(value - month.left) > 0) { err.textContent = 'مبلغ باید بیشتر از صفر و حداکثر ' + zigguratMoney(month.left) + ' باشد.'; return; }
+        if (!paidOn) { err.textContent = 'تاریخ پرداخت درست نیست.'; return; }
+        const next = { id: C.uid(), t: 'expense', scope: zigguratScope, cat: 'کرایهٔ ' + C.ymLabel(ym), amount: value, date: paidOn,
+          acc: account.sel.value, note: note.value.trim(), lease: lease.id, leaseYm: ym };
+        if (receipt.get()) next.receipt = receipt.get();
+        const settings = { ...S.settings, lastAcc: { ...S.settings.lastAcc, zigguratRent: account.sel.value } };
+        if (!saveZiggurat({ tx: [...S.tx, next], settings })) return;
+        close(); render(); toast('کرایهٔ ' + C.ymLabel(ym) + ' ثبت شد');
+      }, 'btn'));
+  });
+}
+
+function zigguratRent() {
+  const el = h('div');
+  const add = zigguratButton('+ قرارداد کرایه', () => zigguratLeaseForm(), 'btn');
+  if (!S.leases.length) {
+    el.append(h('div', { class: 'empty' }, 'قرارداد کرایهٔ مغازه را ثبت کن تا ماه‌به‌ماه کرایه، رسید هر ماه و عکس قرارداد یک‌جا باشد و قبل از هر سررسید و پایان قرارداد یادآوری شود.'), add);
+    return el;
+  }
+  const t = today();
+  const lease = leaseById(zigguratLeaseId) || C.currentLease(S, t);
+  const sum = C.leaseSummary(lease, S, t);
+  const state = !sum.started ? ['', 'شروع نشده'] : sum.ended ? ['', 'تمام شده'] : sum.daysLeft <= 30 ? ['warn', C.toFa(sum.daysLeft) + ' روز مانده'] : ['ok', 'فعال'];
+  const tel = lease.phone ? h('a', { href: 'tel:' + C.normDigits(lease.phone).replace(/[^\d+]/g, ''), class: 'num' }, lease.phone) : '';
+  el.append(h('div', { class: 'card' },
+    h('div', { class: 'lease-head' }, h('b', null, leaseName(lease)), h('span', { class: 'pill ' + state[0] }, state[1])),
+    lease.landlord || tel ? zigguratLine('صاحب‌ملک', h('span', null, lease.landlord || '', lease.landlord && tel ? ' · ' : '', tel)) : '',
+    lease.deposit ? zigguratLine('رهن', zigguratMoney(lease.deposit)) : '',
+    zigguratLine('کرایهٔ ماهانه', zigguratMoney(lease.rent)),
+    zigguratLine('مدت قرارداد', C.fmtDate(lease.start) + ' تا ' + C.fmtDate(lease.end)),
+    zigguratLine('روز پرداخت', 'هر ماه روز ' + C.toFa(C.leaseDay(lease))),
+    lease.note ? h('div', { class: 'ntext sm', style: 'margin:6px 0' }, lease.note) : '',
+    zigguratLeasePhotos(lease),
+    h('div', { class: 'btns' }, zigguratButton('ویرایش قرارداد', () => zigguratLeaseForm(lease)),
+      zigguratButton('تمدید قرارداد', () => zigguratLeaseForm(null, lease)))));
+  const pct = sum.total ? Math.min(100, Math.round(sum.paid / sum.total * 100)) : 0;
+  el.append(h('h2', null, 'کل قرارداد: ' + C.fmtDate(lease.start) + ' تا ' + C.fmtDate(lease.end)), h('div', { class: 'card' },
+    zigguratLine('ماه‌های پرداخت‌شده', C.toFa(sum.paidCount) + ' از ' + C.toFa(sum.months.length)),
+    zigguratLine('جمع کرایهٔ کل قرارداد', zigguratMoney(sum.total)),
+    zigguratLine('پرداخت شده', zigguratMoney(sum.paid)),
+    zigguratLine('مانده تا پایان قرارداد', zigguratMoney(sum.left)),
+    h('div', { class: 'lease-bar', role: 'img', 'aria-label': C.toFa(pct) + ' درصد پرداخت شده' }, h('span', { style: 'width:' + pct + '%' })),
+    sum.lateCount ? h('div', { class: 'sm negc', style: 'margin-top:6px' }, C.toFa(sum.lateCount) + ' ماه دیرکرد دارد.') : ''));
+  el.append(h('div', { class: 'card list project-list' }, sum.months.map(m => {
+    const [cls, label] = m.status === 'open' && m.days <= 7 ? ['warn', C.relDays(m.days)] : rentStates[m.status];
+    const hasReceipt = m.payments.some(p => p.receipt);
+    return h('button', { type: 'button', class: 'it', onclick: () => zigguratRentMonth(lease.id, m.ym) },
+      h('span', { class: 'cnum' }, C.toFa(m.i + 1)),
+      h('span', { class: 'm' }, h('b', null, C.ymLabel(m.ym)), h('span', { class: 'sm mut' }, 'سررسید ' + C.fmtDate(m.due) + (hasReceipt ? ' · 📎 رسید' : ''))),
+      h('span', { class: 'sm' }, num(m.status === 'paid' ? m.paid : m.left), h('span', { class: 'pill ' + cls + ' ziggurat-state' }, label)));
+  })));
+  const others = [...S.leases].filter(l => l !== lease).sort((a, b) => b.start.localeCompare(a.start));
+  el.append(h('div', { class: 'ziggurat-actions' }, add));
+  if (others.length) el.append(h('h2', null, 'قراردادهای دیگر'), h('div', { class: 'card list project-list' }, others.map(l =>
+    h('button', { type: 'button', class: 'it', onclick: () => { zigguratLeaseId = l.id; render(); window.scrollTo(0, 0); } },
+      h('span', { class: 'm' }, h('b', null, leaseName(l)), h('span', { class: 'sm mut' }, C.fmtDate(l.start) + ' تا ' + C.fmtDate(l.end))),
+      num(l.rent)))));
+  return el;
+}
+
 function renderZiggurat() {
   const main = h('div');
-  const tabs = seg([['expense', 'هزینه'], ['purchase', 'خرید']], zigguratTab, value => { zigguratTab = value; render(); });
+  const tabs = seg([['expense', 'هزینه'], ['purchase', 'خرید'], ['rent', 'کرایه']], zigguratTab, value => { zigguratTab = value; render(); });
   const back = zigguratButton('› بازگشت به خانه', () => { tab = 'home'; window.scrollTo(0, 0); render(); });
   main.append(back, topBar('زیگورات', 'مغازه'), tabs.el);
   if (zigguratTab === 'expense') {
@@ -372,6 +598,8 @@ function renderZiggurat() {
         h('button', { type: 'button', class: 'it', onclick: () => txSheet(t) },
           h('span', { class: 'm' }, h('b', null, t.cat), h('span', { class: 'sm mut' }, accName(t.acc) + ' · ' + C.fmtDate(t.date))), num(t.amount)))) :
         h('div', { class: 'empty' }, 'هزینه‌ای ثبت نشده.'));
+  } else if (zigguratTab === 'rent') {
+    main.append(h('div', { style: 'height:12px' }), zigguratRent());
   } else {
     main.append(h('div', { class: 'btns ziggurat-actions' },
       zigguratButton('+ خرید جدید', () => zigguratPurchaseForm(), 'btn'),

@@ -141,13 +141,13 @@
       { id: 'a_mehr', name: 'کارت مهر', opening: 0 },
     ],
     cats: C.HOME_CATS.map(n => ({ n, scope: 'home' })),
-    customers: [], suppliers: [], tx: [], cheques: [], debts: [], bills: [], billItems: [], notes: [], projects: [],
+    customers: [], suppliers: [], tx: [], cheques: [], debts: [], bills: [], billItems: [], notes: [], projects: [], leases: [],
   });
   C.migrate = s => {
     const d = C.newState();
     const r = Object.assign({}, d, s || {});
     r.settings = Object.assign(d.settings, (s && s.settings) || {});
-    ['accounts', 'cats', 'customers', 'suppliers', 'tx', 'cheques', 'debts', 'bills', 'billItems', 'notes', 'projects'].forEach(k => { if (!Array.isArray(r[k])) r[k] = d[k]; });
+    ['accounts', 'cats', 'customers', 'suppliers', 'tx', 'cheques', 'debts', 'bills', 'billItems', 'notes', 'projects', 'leases'].forEach(k => { if (!Array.isArray(r[k])) r[k] = d[k]; });
     return r;
   };
 
@@ -193,6 +193,48 @@
     return records;
   };
 
+  /* ---------- کرایهٔ مغازه (قرارداد اجاره) ----------
+     هر قرارداد: شروع، پایان، کرایهٔ ماهانه و روز پرداخت. هر ماه قرارداد یک سررسید دارد؛
+     پرداخت‌ها هزینهٔ زیگورات‌اند با lease و leaseYm (ماه شمسی قرارداد). */
+  C.leaseDay = lease => lease.day || C.isoToJ(lease.start).jd;
+  C.leaseMonths = (lease, S, today) => {
+    const byYm = new Map();
+    for (const t of S.tx) {
+      if (t.t !== 'expense' || t.lease !== lease.id || !t.leaseYm) continue;
+      if (!byYm.has(t.leaseYm)) byYm.set(t.leaseYm, []);
+      byYm.get(t.leaseYm).push(t);
+    }
+    const out = [];
+    for (let i = 0; i < 120; i++) {
+      const at = C.addMonths(lease.start, i);
+      if (at >= lease.end) break;
+      const ym = C.ym(at), [y, m] = ym.split('-').map(Number);
+      const due = C.jToISO(y, m, Math.min(C.leaseDay(lease), C.jMonthLen(y, m)));
+      const payments = (byYm.get(ym) || []).sort((a, b) => (a.date || '').localeCompare(b.date || ''));
+      const paid = C.moneyRound(payments.reduce((total, t) => total + t.amount, 0));
+      const left = Math.max(0, C.moneyRound(lease.rent - paid));
+      const days = C.diffDays(today, due);
+      const status = left <= 0 ? 'paid' : days < 0 ? 'late' : paid > 0 ? 'part' : 'open';
+      out.push({ i, ym, due, payments, paid, left, days, status });
+    }
+    return out;
+  };
+  C.leaseSummary = (lease, S, today) => {
+    const months = C.leaseMonths(lease, S, today);
+    const total = C.moneyRound(lease.rent * months.length);
+    const paid = C.moneyRound(months.reduce((sum, m) => sum + m.paid, 0));
+    return { months, total, paid, left: Math.max(0, C.moneyRound(total - paid)),
+      paidCount: months.filter(m => m.status === 'paid').length, lateCount: months.filter(m => m.status === 'late').length,
+      daysLeft: C.diffDays(today, lease.end), started: lease.start <= today, ended: lease.end <= today };
+  };
+  // قرارداد جاری: امروز داخلش است؛ وگرنه نزدیک‌ترین بعدی؛ وگرنه آخرین قرارداد.
+  C.currentLease = (S, today) => {
+    const sorted = [...S.leases].sort((a, b) => b.start.localeCompare(a.start));
+    return sorted.find(l => l.start <= today && today < l.end)
+      || sorted.filter(l => l.start > today).pop() || sorted[0] || null;
+  };
+  C.leaseRenewed = (S, lease) => S.leases.some(l => l !== lease && l.start >= lease.end);
+
   /* ---------- محاسبات اصلی ---------- */
   C.compute = (S, today) => {
     const bal = {}; S.accounts.forEach(a => { bal[a.id] = +a.opening || 0; });
@@ -228,6 +270,11 @@
       if (remaining > 0 && purchase.due) obl.push({ kind: 'ziggurat', id: purchase.id, title: 'تسویهٔ خرید زیگورات · ' + purchase.title, amount: remaining, due: purchase.due, known: true });
     }
     S.debts.forEach(d => { const rem = Math.round(d.total - (debtPaid[d.id] || 0)); if (rem > 0) obl.push({ kind: 'debt', id: d.id, title: 'بدهی ' + d.title, amount: rem, due: d.due, known: true, ref: d }); });
+    for (const lease of S.leases) {
+      for (const m of C.leaseMonths(lease, S, today)) {
+        if (m.left > 0 && m.days <= 30) obl.push({ kind: 'rent', id: lease.id + '|' + m.ym, title: 'کرایهٔ ' + (lease.title || 'مغازه') + ' · ' + C.ymLabel(m.ym), amount: m.left, due: m.due, known: true, ref: { lease: lease.id, ym: m.ym } });
+      }
+    }
     S.billItems.filter(i => i.status === 'pending').forEach(i => {
       const b = S.bills.find(x => x.id === i.bill); if (!b) return;
       obl.push({ kind: 'bill', id: i.id, title: b.name, amount: i.amount != null ? i.amount : (b.amount || 0), due: i.due, known: i.amount != null || !!b.amount, ref: i });
@@ -346,6 +393,12 @@
       .map(x => ({ c: x.c, bal: x.r.bal, days: C.diffDays(x.r.lastPay || x.r.first || today, today) }))
       .filter(x => x.days >= 30 && !promised.has(x.c.id)).sort((a, b) => b.bal - a.bal).slice(0, 2);
     slow.forEach(x => out.push({ lvl: 'warn', text: x.c.name + ' ' + C.toFa(x.days) + ' روز است پولی نداده؛ مانده ' + sh(x.bal) + '.', act: 'cust', id: x.c.id }));
+    const lease = C.currentLease(S, today);
+    if (lease && !C.leaseRenewed(S, lease)) {
+      const d = C.diffDays(today, lease.end), name = 'قرارداد کرایهٔ ' + (lease.title || 'مغازه');
+      if (d >= 0 && d <= 30) out.push({ lvl: 'warn', act: 'rent', text: name + ' ' + (d === 0 ? 'امروز' : C.toFa(d) + ' روز دیگر') + ' (' + C.fmtDateLong(lease.end) + ') تمام می‌شود. برای تمدید با صاحب‌ملک صحبت کن.' });
+      else if (d < 0 && d >= -60) out.push({ lvl: 'bad', act: 'rent', text: name + ' ' + C.toFa(-d) + ' روز است تمام شده و تمدیدش ثبت نشده.' });
+    }
     const m = R.month;
     if (m.income > 0 && m.spend > m.income) out.push({ lvl: 'warn', text: 'این ماه خرجت (' + sh(m.spend) + ') از درآمدت (' + sh(m.income) + ') بیشتر شده.', act: 'report' });
     // یادآوری پشتیبان حالا بنر جدای صفحه‌ی خانه است

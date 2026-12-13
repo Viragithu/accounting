@@ -718,6 +718,7 @@ function accSelectWithWarn(def, amount) {
 }
 function payObl(o, back) {
   if (o.kind === 'ziggurat') { zigguratPurchaseDetail(o.id); return; }
+  if (o.kind === 'rent') { zigguratRentMonth(o.ref.lease, o.ref.ym); return; }
   if (o.kind === 'cheque') {
     const ch = S.cheques.find(x => x.id === o.id);
     if (!ch) return;
@@ -812,7 +813,7 @@ function renderHome(R) {
     h('div', { class: 'btns' }, h('button', { class: 'btn', onclick: exportBackup }, 'گرفتن پشتیبان'), h('button', { class: 'btn sec', style: 'flex:0 0 auto;width:auto', onclick: () => { bkLater = true; render(); } }, 'بعداً'))));
   const adv = C.advice(S, t, R);
   el.append(h('h2', null, 'دستیار'), h('div', { class: 'card' }, adv.map(a => h('div', {
-    class: 'adv ' + a.lvl + (a.act ? ' go' : ''), onclick: a.act ? () => { if (a.act === 'cust' && a.id) customerSheet(a.id); else { tab = a.act; render(); } } : null,
+    class: 'adv ' + a.lvl + (a.act ? ' go' : ''), onclick: a.act ? () => { if (a.act === 'cust' && a.id) customerSheet(a.id); else if (a.act === 'rent') { tab = 'ziggurat'; zigguratTab = 'rent'; window.scrollTo(0, 0); render(); } else { tab = a.act; render(); } } : null,
   }, h('span', { class: 'dot' }), h('span', null, a.text)))));
   el.append(h('h2', null, C.ymLabel(R.ym)), h('div', { class: 'card' },
     h('div', { class: 'kv' }, h('span', null, 'درآمد'), h('b', null, num(m.income))),
@@ -854,9 +855,9 @@ function renderObl(R) {
     const arr = R.obl.filter(f); if (!arr.length) return; any = true;
     el.append(h('h2', null, t + ' — ' + C.fmtShort(arr.reduce((a, o) => a + o.amount, 0))), h('div', { class: 'card list' }, arr.map(o => h('div', { class: 'it', onclick: () => payObl(o) },
       h('div', { class: 'm' }, h('b', null, o.title), h('span', { class: 'sm mut' }, C.fmtDate(o.due) + ' • ' + C.relDays(o.days))),
-      h('div', null, o.known ? num(o.amount) : h('span', { class: 'mut sm' }, 'مبلغ نامشخص')), h('span', { class: 'pill ' + (o.days < 0 ? 'bad' : cls) }, ({ cheque: 'چک', debt: 'بدهی', ziggurat: 'زیگورات', bill: 'قبض' })[o.kind])))));
+      h('div', null, o.known ? num(o.amount) : h('span', { class: 'mut sm' }, 'مبلغ نامشخص')), h('span', { class: 'pill ' + (o.days < 0 ? 'bad' : cls) }, ({ cheque: 'چک', debt: 'بدهی', ziggurat: 'زیگورات', bill: 'قبض', rent: 'کرایه' })[o.kind])))));
   });
-  if (!any) el.append(h('div', { class: 'empty' }, 'تعهدی ثبت نشده. چک‌های داده‌شده، خریدهای قسطی و هزینه‌های ثابت ماهانه (مثل کرایه خانه) اینجا می‌آیند و قبل از سررسید یادآوری می‌شوند.'));
+  if (!any) el.append(h('div', { class: 'empty' }, 'تعهدی ثبت نشده. چک‌های داده‌شده، خریدهای قسطی، کرایهٔ مغازه و هزینه‌های ثابت ماهانه (مثل کرایه خانه) اینجا می‌آیند و قبل از سررسید یادآوری می‌شوند.'));
   el.append(h('div', { class: 'sm mut', style: 'margin-top:8px' }, 'روی هر مورد بزن تا «پرداخت شد» را ثبت کنی.'));
   return el;
 }
@@ -1104,6 +1105,7 @@ function restoreReceiptFiles(data, state) {
     remap.set(id, next); entries.push([next, new Blob([bytes], { type: 'image/jpeg' })]);
   }
   state.tx.forEach(t => { if (t.receipt) t.receipt = remap.get(t.receipt); });
+  state.leases.forEach(l => { if (l.photos) l.photos = l.photos.map(id => remap.get(id)); });
   return entries;
 }
 function importBackup() {
@@ -1159,13 +1161,14 @@ const IDB = (() => {
 
 /* ---------- عکس رسید هر ثبت ---------- */
 const receiptId = () => Date.now() + '-' + C.uid();
-const receiptIds = state => new Set(state.tx.map(t => t.receipt).filter(Boolean));
-async function shrinkReceipt(file) {
+// عکس‌های رسید هر ثبت و عکس‌های قرارداد کرایه
+const receiptIds = state => new Set([...state.tx.map(t => t.receipt), ...(state.leases || []).flatMap(l => l.photos || [])].filter(Boolean));
+async function shrinkReceipt(file, maxSide = 1600) {
   const url = URL.createObjectURL(file);
   try {
     const img = new Image();
     await new Promise((resolve, reject) => { img.onload = resolve; img.onerror = reject; img.src = url; });
-    const scale = Math.min(1, 1600 / Math.max(img.naturalWidth, img.naturalHeight));
+    const scale = Math.min(1, maxSide / Math.max(img.naturalWidth, img.naturalHeight));
     const canvas = document.createElement('canvas');
     canvas.width = Math.max(1, Math.round(img.naturalWidth * scale));
     canvas.height = Math.max(1, Math.round(img.naturalHeight * scale));
@@ -1236,7 +1239,7 @@ function receiptField(t) {
   return box;
 }
 
-const hasData = () => !!(S.tx.length || S.customers.length || S.suppliers.length || S.cheques.length || S.debts.length || S.notes.length || S.projects.length || S.accounts.some(a => +a.opening));
+const hasData = () => !!(S.tx.length || S.customers.length || S.suppliers.length || S.cheques.length || S.debts.length || S.notes.length || S.projects.length || S.leases.length || S.accounts.some(a => +a.opening));
 let bkLater = false;
 // بنر پشتیبان: اگر از آخرین پشتیبان چیزی عوض شده و امروز هنوز پشتیبان نگرفته
 const needBackup = () => !bkLater && hasData() && S.settings.lastBackup !== today() && (!S.settings.lastBackup || (S.settings.editedAt || 0) > (S.settings.lastBackupAt || 0));
