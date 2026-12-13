@@ -141,13 +141,13 @@
       { id: 'a_mehr', name: 'کارت مهر', opening: 0 },
     ],
     cats: C.HOME_CATS.map(n => ({ n, scope: 'home' })),
-    customers: [], tx: [], cheques: [], debts: [], bills: [], billItems: [], notes: [], projects: [],
+    customers: [], suppliers: [], tx: [], cheques: [], debts: [], bills: [], billItems: [], notes: [], projects: [],
   });
   C.migrate = s => {
     const d = C.newState();
     const r = Object.assign({}, d, s || {});
     r.settings = Object.assign(d.settings, (s && s.settings) || {});
-    ['accounts', 'cats', 'customers', 'tx', 'cheques', 'debts', 'bills', 'billItems', 'notes', 'projects'].forEach(k => { if (!Array.isArray(r[k])) r[k] = d[k]; });
+    ['accounts', 'cats', 'customers', 'suppliers', 'tx', 'cheques', 'debts', 'bills', 'billItems', 'notes', 'projects'].forEach(k => { if (!Array.isArray(r[k])) r[k] = d[k]; });
     return r;
   };
 
@@ -173,6 +173,26 @@
     return changed;
   };
 
+  C.moneyRound = n => Math.round(n * 100) / 100;
+  C.isZigguratPurchase = t => t?.t === 'purchase' && t.scope === 'ziggurat';
+  C.zigguratPurchases = S => {
+    const records = new Map(S.tx.filter(C.isZigguratPurchase).map(purchase => [purchase.id, {
+      purchase, payments: [], cheques: [], adjustments: purchase.adjustments || [],
+    }]));
+    for (const t of S.tx) {
+      if (t.t === 'dpay') records.get(t.purchase)?.payments.push(t);
+    }
+    for (const ch of S.cheques) records.get(ch.purchase)?.cheques.push(ch);
+    const sum = rows => C.moneyRound(rows.reduce((total, row) => total + row.amount, 0));
+    for (const r of records.values()) {
+      r.paid = sum(r.payments) + sum(r.cheques.filter(ch => ch.status === 'passed'));
+      r.pending = sum(r.cheques.filter(ch => ch.status === 'pending'));
+      r.credit = sum(r.adjustments);
+      r.remaining = Math.max(0, C.moneyRound(r.purchase.total - r.paid - r.pending - r.credit));
+    }
+    return records;
+  };
+
   /* ---------- محاسبات اصلی ---------- */
   C.compute = (S, today) => {
     const bal = {}; S.accounts.forEach(a => { bal[a.id] = +a.opening || 0; });
@@ -194,7 +214,7 @@
         case 'expense': add(t.acc, -t.amount); break;
         case 'purchase': add(t.acc, -(t.cash || 0)); break;
         case 'chq': add(t.acc, -t.amount); break;
-        case 'dpay': add(t.acc, -t.amount); debtPaid[t.debt] = (debtPaid[t.debt] || 0) + t.amount; break;
+        case 'dpay': add(t.acc, -t.amount); if (t.debt) debtPaid[t.debt] = (debtPaid[t.debt] || 0) + t.amount; break;
         case 'transfer': add(t.from, -t.amount); add(t.to, t.amount); break;
       }
     }
@@ -203,7 +223,10 @@
 
     // تعهدات
     const obl = [];
-    S.cheques.filter(c => c.status === 'pending').forEach(c => obl.push({ kind: 'cheque', id: c.id, title: 'چک' + (c.to ? ' ' + c.to : ''), amount: c.amount, due: c.date, known: true }));
+    S.cheques.filter(c => c.status === 'pending' && c.date).forEach(c => obl.push({ kind: 'cheque', id: c.id, title: 'چک' + (c.to ? ' ' + c.to : ''), amount: c.amount, due: c.date, known: true }));
+    for (const { purchase, remaining } of C.zigguratPurchases(S).values()) {
+      if (remaining > 0 && purchase.due) obl.push({ kind: 'ziggurat', id: purchase.id, title: 'تسویهٔ خرید زیگورات · ' + purchase.title, amount: remaining, due: purchase.due, known: true });
+    }
     S.debts.forEach(d => { const rem = Math.round(d.total - (debtPaid[d.id] || 0)); if (rem > 0) obl.push({ kind: 'debt', id: d.id, title: 'بدهی ' + d.title, amount: rem, due: d.due, known: true, ref: d }); });
     S.billItems.filter(i => i.status === 'pending').forEach(i => {
       const b = S.bills.find(x => x.id === i.bill); if (!b) return;
@@ -222,7 +245,7 @@
     const cheques = new Map(S.cheques.map(c => [c.id, c.purchase]));
     const debts = new Map(S.debts.map(d => [d.id, d.purchase]));
     return t => t.t === 'chq' ? purchases.get(cheques.get(t.cheque))
-      : t.t === 'dpay' ? purchases.get(debts.get(t.debt)) : undefined;
+      : t.t === 'dpay' ? purchases.get(t.purchase || debts.get(t.debt)) : undefined;
   };
 
   // خرید هزینه‌ای به اندازهٔ پرداخت ثبت‌شده در گزارش می‌آید.
@@ -236,7 +259,7 @@
       case 'chq':
       case 'dpay':
         return purchase && purchase.kind !== 'asset'
-          ? ['spend', t.amount, (purchase.title || 'خرید') + (t.t === 'chq' ? ' (چک)' : ' (قسط و سود)')] : null;
+          ? ['spend', t.amount, (purchase.title || 'خرید') + (t.t === 'chq' ? ' (چک)' : C.isZigguratPurchase(purchase) ? ' (تسویه)' : ' (قسط و سود)')] : null;
       default: return null;
     }
   }

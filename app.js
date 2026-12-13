@@ -176,18 +176,21 @@ function addTx(t, msg) {
   toast(msg || 'ثبت شد', () => deleteTx(t.id));
 }
 function deleteTx(id) {
-  const t = S.tx.find(x => x.id === id); if (!t) return;
+  const t = S.tx.find(x => x.id === id); if (!t) return false;
+  const previous = { tx: S.tx, cheques: S.cheques, debts: S.debts, billItems: S.billItems };
   if (t.t === 'purchase') {
     const chs = S.cheques.filter(c => c.purchase === id).map(c => c.id);
     S.tx = S.tx.filter(x => !(x.t === 'chq' && chs.includes(x.cheque)));
     S.cheques = S.cheques.filter(c => c.purchase !== id);
     const ds = S.debts.filter(d => d.purchase === id).map(d => d.id);
-    S.tx = S.tx.filter(x => !(x.t === 'dpay' && ds.includes(x.debt)));
+    S.tx = S.tx.filter(x => !(x.t === 'dpay' && (ds.includes(x.debt) || x.purchase === id)));
     S.debts = S.debts.filter(d => d.purchase !== id);
   }
-  if (t.t === 'chq') { const c = S.cheques.find(x => x.id === t.cheque); if (c) c.status = 'pending'; }
-  if (t.t === 'expense' && t.billItem) { const i = S.billItems.find(x => x.id === t.billItem); if (i) { i.status = 'pending'; i.amount = null; } }
-  S.tx = S.tx.filter(x => x.id !== id); save(); render();
+  if (t.t === 'chq') S.cheques = S.cheques.map(c => c.id === t.cheque ? { ...c, status: 'pending' } : c);
+  if (t.t === 'expense' && t.billItem) S.billItems = S.billItems.map(i => i.id === t.billItem ? { ...i, status: 'pending', amount: null } : i);
+  S.tx = S.tx.filter(x => x.id !== id);
+  if (!save()) { Object.assign(S, previous); return false; }
+  render(); return true;
 }
 
 /* ---------- شرح هر ثبت ---------- */
@@ -199,10 +202,16 @@ function txInfo(t) {
     case 'return': return { ic: '↩', title: 'برگشت کالا' + (cn ? ' از ' + cn : ''), sub: t.mode === 'credit' ? 'از بدهی مشتری کم شد' : 'پرداخت از ' + accName(t.acc), amt: t.amount, sg: '-' };
     case 'copen': return { ic: '📒', title: 'مانده‌ی قبلی ' + cn, sub: '', amt: t.amount, sg: '0' };
     case 'income': return { ic: '＋', title: 'درآمد' + (t.title ? ': ' + t.title : ''), sub: accName(t.acc) + (t.note ? ' • ' + t.note : ''), amt: t.amount, sg: '+' };
-    case 'expense': return { ic: '🧾', title: t.cat, sub: accName(t.acc) + (t.note ? ' • ' + t.note : ''), amt: t.amount, sg: '-' };
-    case 'purchase': return { ic: '🛒', title: 'خرید: ' + (t.title || ''), sub: (({ stock: 'کالای مغازه', personal: 'خرج', asset: 'دارایی' })[t.kind] || '') + (t.cash ? ' • نقد ' + C.fmtShort(t.cash) : ''), amt: t.total, sg: '-' };
+    case 'expense': return { ic: '🧾', title: t.cat, sub: (t.scope === zigguratScope ? 'زیگورات • ' : '') + accName(t.acc) + (t.note ? ' • ' + t.note : ''), amt: t.amount, sg: '-' };
+    case 'purchase': return { ic: '🛒', title: 'خرید: ' + (t.title || ''), sub: C.isZigguratPurchase(t) ? 'زیگورات • ' + supplierName(t.supplier)
+      : (({ stock: 'کالای مغازه', personal: 'خرج', asset: 'دارایی' })[t.kind] || '') + (t.cash ? ' • نقد ' + C.fmtShort(t.cash) : ''), amt: t.total, sg: '-' };
     case 'chq': { const c = S.cheques.find(x => x.id === t.cheque); return { ic: '✔', title: 'چک پاس شد' + (c && c.to ? ' (' + c.to + ')' : ''), sub: accName(t.acc), amt: t.amount, sg: '-' }; }
-    case 'dpay': { const d = S.debts.find(x => x.id === t.debt); return { ic: '✔', title: 'پرداخت بدهی' + (d ? ' ' + d.title : ''), sub: accName(t.acc), amt: t.amount, sg: '-' }; }
+    case 'dpay': {
+      const purchase = t.purchase && S.tx.find(x => x.id === t.purchase);
+      const d = S.debts.find(x => x.id === t.debt);
+      return { ic: '✔', title: purchase ? 'پرداخت خرید زیگورات · ' + supplierName(purchase.supplier) : 'پرداخت بدهی' + (d ? ' ' + d.title : ''),
+        sub: accName(t.acc), amt: t.amount, sg: '-' };
+    }
     case 'transfer': return { ic: '⇄', title: 'انتقال', sub: accName(t.from) + ' ← ' + accName(t.to), amt: t.amount, sg: '0' };
     default: return { ic: '•', title: t.t, sub: '', amt: t.amount || 0, sg: '0' };
   }
@@ -533,6 +542,7 @@ function customerSheet(id) {
 // ویرایش هر ثبت (مبلغ، حساب، تاریخ، یادداشت و…) یا حذف آن. back: بعد از بستن کجا برگردد
 function custTxSheet(t, c) { txSheet(t, () => customerSheet(c.id)); }
 function txSheet(t, back) {
+  if (C.isZigguratPurchase(t)) { zigguratPurchaseDetail(t.id); return; }
   back = back || (() => { });
   sheet('ویرایش: ' + txInfo(t).title, (b, close) => {
     const k = t.t, err = errBox(), date = dateField('تاریخ', t.date), note = textIn('یادداشت (اختیاری)', t.note);
@@ -545,8 +555,10 @@ function txSheet(t, back) {
     const acc = selectEl(accOpts(), t.acc || S.accounts[0].id);
     const from = k === 'transfer' ? selectEl(accOpts(), t.from) : null, to = k === 'transfer' ? selectEl(accOpts(), t.to) : null;
     const title = k === 'income' || k === 'purchase' ? textIn(k === 'income' ? 'از کجا؟' : 'چی خریدی؟', t.title) : null;
+    const shopExpense = k === 'expense' && t.scope === zigguratScope;
     let cat = null;
-    if (k === 'expense') { const cs = myCats().map(x => x.n); if (t.cat && !cs.includes(t.cat)) cs.unshift(t.cat); cat = h('select', null, cs.map(n => h('option', { value: n, selected: n === t.cat }, n))); }
+    if (shopExpense) cat = textIn('عنوان هزینه', t.cat);
+    else if (k === 'expense') { const cs = myCats().map(x => x.n); if (t.cat && !cs.includes(t.cat)) cs.unshift(t.cat); cat = h('select', null, cs.map(n => h('option', { value: n, selected: n === t.cat }, n))); }
     const kind = k === 'purchase' ? seg([['personal', 'خرج'], ['asset', 'دارایی / پیش‌پرداخت']], t.kind === 'asset' ? 'asset' : 'personal') : null;
     const accLabel = ['sale', 'cpay', 'income'].includes(k) ? 'پول به کدام حساب رفت؟' : 'از کدام حساب؟';
     const receipt = receiptField(t);
@@ -571,6 +583,11 @@ function txSheet(t, back) {
           if (from && from.value === to.value) { err.textContent = 'مبدأ و مقصد یکی است.'; return; }
           const index = S.tx.indexOf(t);
           if (index < 0) { err.textContent = 'این ثبت دیگر در حساب نیست.'; return; }
+          if (shopExpense && (a <= 0 || !cat.value.trim())) { err.textContent = 'عنوان و مبلغ هزینه را درست بنویس.'; return; }
+          if (k === 'dpay' && C.isZigguratPurchase(purchase)) {
+            const remaining = C.zigguratPurchases(S).get(purchase.id).remaining;
+            if (a <= 0 || C.moneyRound(a - t.amount - remaining) > 0) { err.textContent = 'مبلغ پرداخت باید بیشتر از صفر و در حد ماندهٔ خرید باشد.'; return; }
+          }
           const next = { ...t, date: d };
           if (prom) { if (pr) next.promise = pr; else delete next.promise; }
           if (project) { if (project.value) next.project = project.value; else delete next.project; }
@@ -578,7 +595,7 @@ function txSheet(t, back) {
           if (accKey) next.acc = acc.value;
           if (from) { next.from = from.value; next.to = to.value; }
           if (title) next.title = title.value.trim() || (k === 'purchase' ? 'خرید' : '');
-          if (cat) { next.cat = cat.value; const cc = S.cats.find(x => x.n === cat.value); if (cc) next.scope = cc.scope; }
+          if (cat) { next.cat = cat.value.trim(); const cc = !shopExpense && S.cats.find(x => x.n === cat.value); if (cc) next.scope = cc.scope; }
           if (kind) next.kind = kind.get();
           if (['sale', 'cpay', 'income', 'expense'].includes(k)) next.note = note.value.trim();
           const bill = k === 'expense' && t.billItem ? S.billItems.find(x => x.id === t.billItem) : null;
@@ -595,7 +612,8 @@ function txSheet(t, back) {
         h('button', { class: 'btn sec', style: 'color:var(--bad)', onclick: () => {
           if (!confirm(k === 'purchase' ? 'این خرید حذف شود؟ (چک‌ها و قسط‌هایش هم پاک می‌شود)' : 'این ثبت حذف شود؟')) return;
           const snap = JSON.stringify({ tx: S.tx, cheques: S.cheques, debts: S.debts, billItems: S.billItems });
-          close(); deleteTx(t.id); back();
+          if (!deleteTx(t.id)) return;
+          close(); back();
           toast('حذف شد', () => { Object.assign(S, JSON.parse(snap)); save(); render(); });
         } }, 'حذف')));
   });
@@ -698,12 +716,15 @@ function accSelectWithWarn(def, amount) {
   const upd = () => { const bl = R.bal[sel.value]; w.textContent = amount && bl < amount ? 'موجودی این حساب (' + C.fmtShort(bl) + ') کمتر از مبلغ است.' : ''; };
   sel.addEventListener('change', upd); upd(); return { sel, w };
 }
-function payObl(o) {
+function payObl(o, back) {
+  if (o.kind === 'ziggurat') { zigguratPurchaseDetail(o.id); return; }
   if (o.kind === 'cheque') {
     const ch = S.cheques.find(x => x.id === o.id);
+    if (!ch) return;
+    const purchase = C.purchaseLookup(S)({ t: 'chq', cheque: ch.id });
+    if (C.isZigguratPurchase(purchase)) { zigguratChequeSheet(ch, purchase, back); return; }
     sheet('پاس شدن چک', (b, close) => {
       const a = accSelectWithWarn(defAcc('chq', 'a_mellat'), ch.amount); const date = dateField('تاریخ پاس شدن');
-      const purchase = C.purchaseLookup(S)({ t: 'chq', cheque: ch.id });
       const project = purchase ? null : projectSelect();
       b.append(h('div', { class: 'summary' }, ch.to + ' — ' + C.fmt(ch.amount) + ' تومان'), field('از کدام حساب کم شد؟', a.sel, a.w), date.el, projectField(project), purchaseProjectField(purchase), h('button', {
         class: 'btn', onclick: () => { const d = date.get(); if (!d) return; rememberAcc('chq', a.sel.value); ch.status = 'passed'; close(); addTx({ t: 'chq', date: d, amount: ch.amount, acc: a.sel.value, cheque: ch.id, project: project?.value || undefined }, 'چک پاس شد'); },
@@ -731,7 +752,9 @@ function payObl(o) {
     });
   }
 }
-function chequeForm(ch) {
+function chequeForm(ch, back) {
+  const purchase = ch && C.purchaseLookup(S)({ t: 'chq', cheque: ch.id });
+  if (C.isZigguratPurchase(purchase)) { zigguratChequeEdit(ch, purchase, back); return; }
   sheet(ch ? 'ویرایش چک' : 'چک جدید', (b, close) => {
     const to = textIn('به نام چه کسی / برای چی', ch && ch.to); const amt = moneyField('مبلغ چک', ch && ch.amount); const dt = dateField('تاریخ سررسید', ch && ch.date); const err = errBox();
     b.append(field('به', to), amt.el, dt.el, err, h('button', { class: 'btn', onclick: () => { const a = amt.get(), d = dt.get(); if (!a || !d) { err.textContent = 'مبلغ و تاریخ را درست بنویس.'; return; } if (ch) { ch.to = to.value.trim(); ch.amount = a; ch.date = d; } else S.cheques.push({ id: C.uid(), amount: a, date: d, to: to.value.trim(), status: 'pending' }); save(); close(); render(); toast('ذخیره شد'); } }, 'ذخیره'));
@@ -782,7 +805,9 @@ function renderHome(R) {
       h('div', { class: 'after' }, 'بعد از پرداخت تعهدات ۳۰ روز آینده می‌ماند: ', num(R.afterNext30, R.afterNext30 < 0 ? 'neg' : '')))
     , h('div', { class: 'grid' },
       [['buy', '🧾', 'خرج', () => expenseSheet()], ['sale', '＋', 'درآمد', incomeSheet], ['', '🛒', 'خرید', purchaseSheet], ['', '📒', 'نسیه', () => saleSheet()], ['pay', '⇣', 'دریافت از مشتری', () => cpaySheet()], ['', '⇄', 'انتقال', transferSheet]]
-        .map(([c, ic, t2, f]) => h('button', { class: 'act ' + c, onclick: f }, h('i', null, ic), t2))));
+        .map(([c, ic, t2, f]) => h('button', { class: 'act ' + c, onclick: f }, h('i', null, ic), t2))),
+    h('button', { class: 'act ziggurat-entry', onclick: () => { tab = 'ziggurat'; window.scrollTo(0, 0); render(); } },
+      h('i', { 'aria-hidden': 'true' }, '▤'), 'زیگورات', h('span', { 'aria-hidden': 'true' }, '‹')));
   if (needBackup()) el.append(h('div', { class: 'card bkb' }, h('div', null, h('b', null, '💾 پشتیبان امروز'), h('div', { class: 'sm' }, S.settings.lastBackup ? 'از آخرین پشتیبان (' + C.fmtDateLong(S.settings.lastBackup) + ') تغییر داشتی. با یک ضربه فایلش را در Files یا iCloud ذخیره کن.' : 'هنوز پشتیبان نگرفته‌ای. اطلاعات فقط روی همین گوشی است؛ یک فایل پشتیبان در Files یا iCloud ذخیره کن.')),
     h('div', { class: 'btns' }, h('button', { class: 'btn', onclick: exportBackup }, 'گرفتن پشتیبان'), h('button', { class: 'btn sec', style: 'flex:0 0 auto;width:auto', onclick: () => { bkLater = true; render(); } }, 'بعداً'))));
   const adv = C.advice(S, t, R);
@@ -829,7 +854,7 @@ function renderObl(R) {
     const arr = R.obl.filter(f); if (!arr.length) return; any = true;
     el.append(h('h2', null, t + ' — ' + C.fmtShort(arr.reduce((a, o) => a + o.amount, 0))), h('div', { class: 'card list' }, arr.map(o => h('div', { class: 'it', onclick: () => payObl(o) },
       h('div', { class: 'm' }, h('b', null, o.title), h('span', { class: 'sm mut' }, C.fmtDate(o.due) + ' • ' + C.relDays(o.days))),
-      h('div', null, o.known ? num(o.amount) : h('span', { class: 'mut sm' }, 'مبلغ نامشخص')), h('span', { class: 'pill ' + (o.days < 0 ? 'bad' : cls) }, o.kind === 'cheque' ? 'چک' : o.kind === 'debt' ? 'بدهی' : 'قبض')))));
+      h('div', null, o.known ? num(o.amount) : h('span', { class: 'mut sm' }, 'مبلغ نامشخص')), h('span', { class: 'pill ' + (o.days < 0 ? 'bad' : cls) }, ({ cheque: 'چک', debt: 'بدهی', ziggurat: 'زیگورات', bill: 'قبض' })[o.kind])))));
   });
   if (!any) el.append(h('div', { class: 'empty' }, 'تعهدی ثبت نشده. چک‌های داده‌شده، خریدهای قسطی و هزینه‌های ثابت ماهانه (مثل کرایه خانه) اینجا می‌آیند و قبل از سررسید یادآوری می‌شوند.'));
   el.append(h('div', { class: 'sm mut', style: 'margin-top:8px' }, 'روی هر مورد بزن تا «پرداخت شد» را ثبت کنی.'));
@@ -991,7 +1016,7 @@ function txFinder() {
       return h('div', { class: 'it', style: 'cursor:pointer', onclick: () => txSheet(t) }, h('span', null, i.ic),
         h('div', { class: 'm' }, h('b', null, i.title), h('span', { class: 'sm mut' }, details.filter(Boolean).join(' • '))),
         num(i.amt, i.sg === '+' ? 'pos' : i.sg === '-' ? 'negc' : ''),
-        h('button', { class: 'x', title: 'حذف', onclick: e => { e.stopPropagation(); if (confirm('این ثبت حذف شود؟')) deleteTx(t.id); } }, '✕'));
+        h('button', { class: 'x', title: 'حذف', onclick: e => { e.stopPropagation(); if (confirm(t.t === 'purchase' ? 'این خرید و پرداخت‌ها و چک‌هایش حذف شود؟' : 'این ثبت حذف شود؟')) deleteTx(t.id); } }, '✕'));
     })));
     if (arr.length > RF.n) listBox.append(h('button', { class: 'btn sec sm', style: 'margin-top:-4px', onclick: () => { RF.n += 60; draw(); } }, 'نمایش بیشتر (' + C.toFa(arr.length - RF.n) + ' مورد دیگر)'));
   };
@@ -1105,7 +1130,7 @@ function importBackup() {
 }
 async function exportCSV() {
   const rows = [['تاریخ', 'نوع', 'شرح', 'مبلغ', 'حساب', 'مشتری']]; const T = { income: 'درآمد', sale: 'نسیه/فروش', cpay: 'دریافت', return: 'برگشت', copen: 'مانده قبلی', expense: 'خرج', purchase: 'خرید', chq: 'چک', dpay: 'پرداخت بدهی', transfer: 'انتقال' };
-  S.tx.slice().sort((a, b) => a.date < b.date ? -1 : 1).forEach(t => { const i = txInfo(t); rows.push([C.normDigits(C.fmtDate(t.date)), T[t.t] || t.t, i.title, Math.round(i.amt), accName(t.acc || t.from), txCust(t)]); });
+  S.tx.slice().sort((a, b) => a.date < b.date ? -1 : 1).forEach(t => { const i = txInfo(t); rows.push([C.normDigits(C.fmtDate(t.date)), T[t.t] || t.t, i.title, Math.round(i.amt), t.acc || t.from ? accName(t.acc || t.from) : '', C.isZigguratPurchase(t) ? supplierName(t.supplier) : txCust(t)]); });
   const csv = '\ufeff' + rows.map(r => r.map(v => '"' + String(v).replace(/"/g, '""') + '"').join(',')).join('\n');
   await shareOrDownload(new File([csv], 'accounting-' + today() + '.csv', { type: 'text/csv' }), 'حسابداری');
 }
@@ -1211,7 +1236,7 @@ function receiptField(t) {
   return box;
 }
 
-const hasData = () => !!(S.tx.length || S.customers.length || S.cheques.length || S.debts.length || S.notes.length || S.projects.length || S.accounts.some(a => +a.opening));
+const hasData = () => !!(S.tx.length || S.customers.length || S.suppliers.length || S.cheques.length || S.debts.length || S.notes.length || S.projects.length || S.accounts.some(a => +a.opening));
 let bkLater = false;
 // بنر پشتیبان: اگر از آخرین پشتیبان چیزی عوض شده و امروز هنوز پشتیبان نگرفته
 const needBackup = () => !bkLater && hasData() && S.settings.lastBackup !== today() && (!S.settings.lastBackup || (S.settings.editedAt || 0) > (S.settings.lastBackupAt || 0));
@@ -1308,7 +1333,7 @@ function render() {
   const nav = $('#nav'); nav.innerHTML = '';
   TABS.forEach(([k, t]) => { const b = h('button', { class: k === tab ? 'on' : '', onclick: () => { tab = k; window.scrollTo(0, 0); render(); } }); b.innerHTML = '<svg viewBox="0 0 24 24">' + ICONS[k] + '</svg>'; b.append(t); if (k === 'obl') { const n = R.obl.filter(o => o.days <= 7).length; if (n) b.append(h('span', { class: 'badge' }, C.toFa(n))); } nav.append(b); });
   const app = $('#app'); const y = window.scrollY; app.innerHTML = '';
-  app.append(({ home: renderHome, cust: renderCust, obl: renderObl, report: renderReport, settings: renderSettings })[tab](R));
+  app.append(({ home: renderHome, cust: renderCust, obl: renderObl, report: renderReport, settings: renderSettings, ziggurat: renderZiggurat })[tab](R));
   window.scrollTo(0, y);
 }
 function boot() {
