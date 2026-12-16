@@ -1,7 +1,7 @@
 'use strict';
 
-/* ---------- منزل: خرج‌های خانه، قبض‌ها و کرایهٔ خانه ----------
-   خرج منزل همان expense است با scope: 'home' (خرج‌های قدیمی بدون scope هم مال منزل‌اند).
+/* ---------- بخش خانه: خرج‌های خانه، قبض‌ها و کرایهٔ خانه ----------
+   خرج خانه همان expense است با scope: 'home' (خرج‌های قدیمی بدون scope هم مال خانه‌اند).
    کرایهٔ خانه همان قرارداد کرایهٔ زیگورات است با scope: 'home'. */
 let homeTab = 'expense', homeYm = '';
 
@@ -17,7 +17,7 @@ function homeExpenses() {
       h('button', { type: 'button', 'aria-label': 'ماه قبل', onclick: () => { homeYm = C.ymShift(homeYm, -1); render(); } }, '‹')));
   const cats = Object.entries(month.cats).sort((a, b) => b[1] - a[1]);
   el.append(h('div', { class: 'card' },
-    h('div', { class: 'kv' }, h('span', null, 'خرج منزل در این ماه'), h('b', null, num(month.total))),
+    h('div', { class: 'kv' }, h('span', null, 'خرج خانه در این ماه'), h('b', null, num(month.total))),
     cats.length ? h('div', { class: 'home-cats' }, cats.map(([name, value]) => {
       const pct = month.total ? Math.round(value / month.total * 100) : 0;
       return h('div', { class: 'home-cat' },
@@ -28,7 +28,7 @@ function homeExpenses() {
     h('button', { type: 'button', class: 'it', onclick: () => txSheet(t) },
       h('span', { class: 'm' }, h('b', null, t.cat), h('span', { class: 'sm mut' }, [accName(t.acc), C.fmtDate(t.date), t.note, t.receipt ? '📎' : ''].filter(Boolean).join(' · '))),
       num(t.amount)))) :
-    h('div', { class: 'empty' }, 'در ' + C.ymLabel(homeYm) + ' خرجی برای منزل ثبت نشده.'));
+    h('div', { class: 'empty' }, 'در ' + C.ymLabel(homeYm) + ' خرجی برای خانه ثبت نشده.'));
   return el;
 }
 
@@ -65,8 +65,8 @@ function homeBills() {
 function renderManzel() {
   const main = h('div');
   const tabs = seg([['expense', 'هزینه'], ['bills', 'قبض‌ها'], ['rent', 'کرایه خانه']], homeTab, value => { homeTab = value; render(); });
-  const back = zigguratButton('› بازگشت به خانه', () => { tab = 'home'; window.scrollTo(0, 0); render(); });
-  main.append(back, topBar('منزل', 'خرج خانه'), tabs.el);
+  const back = zigguratButton('› بازگشت به صفحهٔ اصلی', () => { tab = 'home'; window.scrollTo(0, 0); render(); });
+  main.append(back, topBar('خانه', 'خرج‌ها، قبض‌ها و کرایه'), tabs.el);
   if (homeTab === 'rent') main.append(h('div', { style: 'height:12px' }), zigguratRent('home'));
   else if (homeTab === 'bills') main.append(homeBills());
   else main.append(homeExpenses());

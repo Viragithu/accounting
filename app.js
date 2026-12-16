@@ -338,9 +338,9 @@ function purchaseSheet() {
     calc();
   });
 }
-// scope: 'home' یعنی از بخش منزل باز شده؛ خالی یعنی از صفحهٔ اصلی و بالایش منزل/زیگورات انتخاب می‌شود
+// scope: 'home' یعنی از بخش خانه باز شده؛ خالی یعنی از صفحهٔ اصلی و بالایش خانه/زیگورات انتخاب می‌شود
 function expenseSheet(scope) {
-  sheet(scope === 'home' ? 'ثبت خرج منزل' : 'ثبت خرج', (b, close) => {
+  sheet(scope === 'home' ? 'ثبت خرج خانه' : 'ثبت خرج', (b, close) => {
     let where = 'home';
     const amt = moneyField('مبلغ');
     const mk = () => h('select', null, myCats().map(c => h('option', { value: c.n }, c.n)), h('option', { value: '__new' }, '+ دسته‌ی جدید…'));
@@ -361,14 +361,17 @@ function expenseSheet(scope) {
     const catField = field('برای چی؟', holder);
     const shopTitle = textIn('مثلاً حمل، بسته‌بندی یا تعمیر');
     const shopField = field('عنوان هزینهٔ زیگورات', shopTitle); shopField.hidden = true;
-    const pick = scope === 'home' ? null : seg([['home', 'منزل'], ['ziggurat', 'زیگورات']], where, v => {
+    const receipt = pendingPhoto('عکس رسید یا فیش (اختیاری)');
+    const pick = scope === 'home' ? null : seg([['home', 'خانه'], ['ziggurat', 'زیگورات']], where, v => {
       where = v; catField.hidden = v !== 'home'; shopField.hidden = v === 'home'; err.textContent = '';
       acc.value = v === 'home' ? defAcc('exp', 'a_cash') : defAcc('zigguratExpense', 'a_cash');
     });
-    b.append(pick ? h('div', { class: 'field' }, pick.el) : '', amt.el, catField, shopField, field('از کدام حساب؟', acc), date.el, field('یادداشت', note), projectField(project), err, h('button', {
+    b.append(pick ? h('div', { class: 'field' }, pick.el) : '', amt.el, catField, shopField, field('از کدام حساب؟', acc), date.el, field('یادداشت', note), receipt.el, projectField(project), err, h('button', {
       class: 'btn', onclick: () => {
         const a = amt.get(), d = date.get(); if (!a) { err.textContent = 'مبلغ را بنویس.'; return; } if (!d) { err.textContent = 'تاریخ درست نیست.'; return; }
+        if (receipt.busy()) { err.textContent = 'صبر کن تا عکس ذخیره شود.'; return; }
         const base = { t: 'expense', date: d, amount: a, acc: acc.value, note: note.value.trim(), project: project?.value || undefined };
+        if (receipt.get()) base.receipt = receipt.get();
         if (where === 'ziggurat') {
           const title = shopTitle.value.trim(); if (!title) { err.textContent = 'عنوان هزینه را بنویس.'; return; }
           rememberAcc('zigguratExpense', acc.value); close();
@@ -377,7 +380,7 @@ function expenseSheet(scope) {
         }
         const c = myCats().find(x => x.n === catRef.value); if (!c) { err.textContent = 'دسته را انتخاب کن.'; return; }
         rememberAcc('exp', acc.value); close();
-        addTx({ ...base, cat: c.n, scope: 'home' }, 'خرج منزل ' + C.fmtShort(a) + ' ثبت شد');
+        addTx({ ...base, cat: c.n, scope: 'home' }, 'خرج خانه ' + C.fmtShort(a) + ' ثبت شد');
       },
     }, 'ثبت خرج'));
   });
@@ -762,9 +765,9 @@ function payObl(o, back) {
     const it = o.ref; const bill = S.bills.find(x => x.id === it.bill);
     sheet(bill.name, (b, close) => {
       const amt = moneyField('مبلغ قبض / پرداخت این ماه', o.known ? o.amount : (bill.last || 0)); const a = accSelectWithWarn(defAcc('bill', 'a_cash'), 0); const date = dateField('تاریخ پرداخت'); const err = errBox();
-      const project = projectSelect();
-      b.append(h('div', { class: 'summary' }, 'سررسید: ' + C.fmtDateLong(it.due)), amt.el, field('از کدام حساب؟', a.sel, a.w), date.el, projectField(project), err,
-        h('button', { class: 'btn', onclick: () => { const v = amt.get(), dt = date.get(); if (!v || !dt) { err.textContent = 'مبلغ و تاریخ را درست بنویس.'; return; } rememberAcc('bill', a.sel.value); bill.last = v; it.status = 'paid'; it.amount = v; close(); addTx({ t: 'expense', date: dt, amount: v, acc: a.sel.value, cat: bill.name, scope: bill.scope, billItem: it.id, project: project?.value || undefined }, 'پرداخت شد'); } }, 'پرداخت شد'),
+      const project = projectSelect(); const receipt = pendingPhoto('عکس قبض یا رسید پرداخت (اختیاری)');
+      b.append(h('div', { class: 'summary' }, 'سررسید: ' + C.fmtDateLong(it.due)), amt.el, field('از کدام حساب؟', a.sel, a.w), date.el, receipt.el, projectField(project), err,
+        h('button', { class: 'btn', onclick: () => { const v = amt.get(), dt = date.get(); if (!v || !dt) { err.textContent = 'مبلغ و تاریخ را درست بنویس.'; return; } if (receipt.busy()) { err.textContent = 'صبر کن تا عکس ذخیره شود.'; return; } rememberAcc('bill', a.sel.value); bill.last = v; it.status = 'paid'; it.amount = v; close(); addTx({ t: 'expense', date: dt, amount: v, acc: a.sel.value, cat: bill.name, scope: bill.scope, billItem: it.id, project: project?.value || undefined, receipt: receipt.get() || undefined }, 'پرداخت شد'); } }, 'پرداخت شد'),
         h('div', { style: 'height:8px' }), h('div', { class: 'btns' }, h('button', { class: 'btn sec', onclick: () => { close(); billForm(bill); } }, 'ویرایش این هزینه‌ی ثابت'), h('button', { class: 'btn sec', onclick: () => { it.status = 'skipped'; save(); close(); render(); } }, 'این ماه رد شود')));
     });
   }
@@ -825,7 +828,7 @@ function renderHome(R) {
         .map(([c, ic, t2, f]) => h('button', { class: 'act ' + c, onclick: f }, h('i', null, ic), t2))),
     h('div', { class: 'section-entries' },
       h('button', { class: 'act ziggurat-entry', onclick: () => { tab = 'manzel'; window.scrollTo(0, 0); render(); } },
-        h('i', { 'aria-hidden': 'true' }, '⌂'), 'منزل', h('span', { 'aria-hidden': 'true' }, '‹')),
+        h('i', { 'aria-hidden': 'true' }, '⌂'), 'خانه', h('span', { 'aria-hidden': 'true' }, '‹')),
       h('button', { class: 'act ziggurat-entry', onclick: () => { tab = 'ziggurat'; window.scrollTo(0, 0); render(); } },
         h('i', { 'aria-hidden': 'true' }, '▤'), 'زیگورات', h('span', { 'aria-hidden': 'true' }, '‹'))));
   if (needBackup()) el.append(h('div', { class: 'card bkb' }, h('div', null, h('b', null, '💾 پشتیبان امروز'), h('div', { class: 'sm' }, S.settings.lastBackup ? 'از آخرین پشتیبان (' + C.fmtDateLong(S.settings.lastBackup) + ') تغییر داشتی. با یک ضربه فایلش را در Files یا iCloud ذخیره کن.' : 'هنوز پشتیبان نگرفته‌ای. اطلاعات فقط روی همین گوشی است؛ یک فایل پشتیبان در Files یا iCloud ذخیره کن.')),
@@ -837,7 +840,7 @@ function renderHome(R) {
   el.append(h('h2', null, C.ymLabel(R.ym)), h('div', { class: 'card' },
     h('div', { class: 'kv' }, h('span', null, 'درآمد'), h('b', null, num(m.income))),
     h('div', { class: 'kv' }, h('span', null, 'خرج'), h('b', null, num(m.spend))),
-    h('div', { class: 'kv sm mut' }, h('span', null, '· از این، خرج منزل'), h('span', null, num(C.homeMonth(S, R.ym).total))),
+    h('div', { class: 'kv sm mut' }, h('span', null, '· از این، خرج خانه'), h('span', null, num(C.homeMonth(S, R.ym).total))),
     h('div', { class: 'kv' }, h('span', null, 'باقی‌مانده'), h('b', null, num(m.net, m.net >= 0 ? 'pos' : 'negc')))));
   return el;
 }
@@ -1349,7 +1352,7 @@ const ICONS = {
   report: '<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>',
   settings: '<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/>',
 };
-const TABS = [['home', 'خانه'], ['cust', 'مشتری‌ها'], ['obl', 'تعهدات'], ['report', 'گزارش'], ['settings', 'تنظیمات']];
+const TABS = [['home', 'اصلی'], ['cust', 'مشتری‌ها'], ['obl', 'تعهدات'], ['report', 'گزارش'], ['settings', 'تنظیمات']];
 function render() {
   if (C.ensureBills(S, today())) save();
   const R = C.compute(S, today());

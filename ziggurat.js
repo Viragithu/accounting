@@ -302,14 +302,17 @@ function zigguratExpenseForm() {
     const account = selectEl(accOpts(), defAcc('zigguratExpense', 'a_cash'));
     const note = textIn('');
     const project = projectSelect();
+    const receipt = pendingPhoto('عکس رسید یا فاکتور (اختیاری)');
     const err = errBox();
     b.append(field('عنوان هزینه', title), amount.el, field('از کدام حساب؟', account), date.el,
-      field('یادداشت (اختیاری)', note), projectField(project), err,
+      field('یادداشت (اختیاری)', note), receipt.el, projectField(project), err,
       zigguratButton('ثبت هزینه', () => {
         const cat = title.value.trim(), value = amount.get(), paidOn = date.get();
+        if (receipt.busy()) { err.textContent = 'صبر کن تا عکس ذخیره شود.'; return; }
         if (!cat || value <= 0 || !paidOn) { err.textContent = 'عنوان، مبلغ و تاریخ هزینه را کامل کن.'; return; }
         const next = { id: C.uid(), t: 'expense', scope: zigguratScope, cat, amount: value, date: paidOn,
           acc: account.value, note: note.value.trim(), project: project?.value || undefined };
+        if (receipt.get()) next.receipt = receipt.get();
         const settings = { ...S.settings, lastAcc: { ...S.settings.lastAcc, zigguratExpense: account.value } };
         if (!saveZiggurat({ tx: [...S.tx, next], settings })) return;
         close(); render(); toast('هزینهٔ زیگورات ثبت شد');
@@ -361,7 +364,7 @@ function zigguratSupplierDetail(id, after) {
 }
 
 /* ---------- کرایهٔ مغازه: قرارداد، عکس‌ها و ماه‌به‌ماه ---------- */
-// قرارداد انتخاب‌شده در هر بخش (زیگورات یا منزل)
+// قرارداد انتخاب‌شده در هر بخش (زیگورات یا خانه)
 const leasePick = { ziggurat: '', home: '' };
 const leaseById = id => S.leases.find(lease => lease.id === id);
 const leaseName = lease => 'کرایهٔ ' + C.leaseTitle(lease);
@@ -595,7 +598,7 @@ function zigguratRent(scope = zigguratScope) {
 function renderZiggurat() {
   const main = h('div');
   const tabs = seg([['expense', 'هزینه'], ['purchase', 'خرید'], ['rent', 'کرایه']], zigguratTab, value => { zigguratTab = value; render(); });
-  const back = zigguratButton('› بازگشت به خانه', () => { tab = 'home'; window.scrollTo(0, 0); render(); });
+  const back = zigguratButton('› بازگشت به صفحهٔ اصلی', () => { tab = 'home'; window.scrollTo(0, 0); render(); });
   main.append(back, topBar('زیگورات', 'مغازه'), tabs.el);
   if (zigguratTab === 'expense') {
     const expenses = S.tx.filter(t => t.scope === zigguratScope && t.t === 'expense').sort(zigguratNewest);

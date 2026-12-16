@@ -227,7 +227,7 @@
       paidCount: months.filter(m => m.status === 'paid').length, lateCount: months.filter(m => m.status === 'late').length,
       daysLeft: C.diffDays(today, lease.end), started: lease.start <= today, ended: lease.end <= today };
   };
-  // هر قرارداد مال مغازه (زیگورات) است یا منزل؛ قراردادهای قدیمی scope ندارند و مال مغازه‌اند.
+  // هر قرارداد مال مغازه (زیگورات) است یا خانه؛ قراردادهای قدیمی scope ندارند و مال مغازه‌اند.
   C.leaseScope = lease => lease.scope === 'home' ? 'home' : 'ziggurat';
   C.leaseTitle = lease => lease.title || (C.leaseScope(lease) === 'home' ? 'خانه' : 'مغازه');
   // قرارداد جاری: امروز داخلش است؛ وگرنه نزدیک‌ترین بعدی؛ وگرنه آخرین قرارداد.
@@ -335,7 +335,7 @@
     return { income, spend, net: income - spend, count, cats, incomes };
   };
 
-  // خرج‌های منزل: هر خرجی که مال زیگورات (یا دسته‌های قدیمی مغازه) نیست.
+  // خرج‌های خانه: هر خرجی که مال زیگورات (یا دسته‌های قدیمی مغازه) نیست.
   C.isHomeExpense = t => t.t === 'expense' && t.scope !== 'ziggurat' && t.scope !== 'shop';
   C.homeMonth = (S, ym) => {
     const rows = S.tx.filter(t => C.isHomeExpense(t) && t.date && C.ym(t.date) === ym)
