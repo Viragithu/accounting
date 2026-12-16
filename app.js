@@ -338,8 +338,10 @@ function purchaseSheet() {
     calc();
   });
 }
-function expenseSheet() {
-  sheet('ثبت خرج', (b, close) => {
+// scope: 'home' یعنی از بخش منزل باز شده؛ خالی یعنی از صفحهٔ اصلی و بالایش منزل/زیگورات انتخاب می‌شود
+function expenseSheet(scope) {
+  sheet(scope === 'home' ? 'ثبت خرج منزل' : 'ثبت خرج', (b, close) => {
+    let where = 'home';
     const amt = moneyField('مبلغ');
     const mk = () => h('select', null, myCats().map(c => h('option', { value: c.n }, c.n)), h('option', { value: '__new' }, '+ دسته‌ی جدید…'));
     let catRef = mk();
@@ -356,12 +358,26 @@ function expenseSheet() {
     bindCat(catRef);
     const acc = selectEl(accOpts(), defAcc('exp', 'a_cash')); const date = dateField('تاریخ'); const note = textIn('یادداشت (اختیاری)'); const err = errBox();
     const project = projectSelect();
-    b.append(amt.el, field('برای چی؟', holder), field('از کدام حساب؟', acc), date.el, field('یادداشت', note), projectField(project), err, h('button', {
+    const catField = field('برای چی؟', holder);
+    const shopTitle = textIn('مثلاً حمل، بسته‌بندی یا تعمیر');
+    const shopField = field('عنوان هزینهٔ زیگورات', shopTitle); shopField.hidden = true;
+    const pick = scope === 'home' ? null : seg([['home', 'منزل'], ['ziggurat', 'زیگورات']], where, v => {
+      where = v; catField.hidden = v !== 'home'; shopField.hidden = v === 'home'; err.textContent = '';
+      acc.value = v === 'home' ? defAcc('exp', 'a_cash') : defAcc('zigguratExpense', 'a_cash');
+    });
+    b.append(pick ? h('div', { class: 'field' }, pick.el) : '', amt.el, catField, shopField, field('از کدام حساب؟', acc), date.el, field('یادداشت', note), projectField(project), err, h('button', {
       class: 'btn', onclick: () => {
         const a = amt.get(), d = date.get(); if (!a) { err.textContent = 'مبلغ را بنویس.'; return; } if (!d) { err.textContent = 'تاریخ درست نیست.'; return; }
+        const base = { t: 'expense', date: d, amount: a, acc: acc.value, note: note.value.trim(), project: project?.value || undefined };
+        if (where === 'ziggurat') {
+          const title = shopTitle.value.trim(); if (!title) { err.textContent = 'عنوان هزینه را بنویس.'; return; }
+          rememberAcc('zigguratExpense', acc.value); close();
+          addTx({ ...base, cat: title, scope: zigguratScope }, 'هزینهٔ زیگورات ' + C.fmtShort(a) + ' ثبت شد');
+          return;
+        }
         const c = myCats().find(x => x.n === catRef.value); if (!c) { err.textContent = 'دسته را انتخاب کن.'; return; }
         rememberAcc('exp', acc.value); close();
-        addTx({ t: 'expense', date: d, amount: a, acc: acc.value, cat: c.n, scope: c.scope, note: note.value.trim(), project: project?.value || undefined }, 'خرج ' + C.fmtShort(a) + ' ثبت شد');
+        addTx({ ...base, cat: c.n, scope: 'home' }, 'خرج منزل ' + C.fmtShort(a) + ' ثبت شد');
       },
     }, 'ثبت خرج'));
   });
@@ -807,17 +823,21 @@ function renderHome(R) {
     , h('div', { class: 'grid' },
       [['buy', '🧾', 'خرج', () => expenseSheet()], ['sale', '＋', 'درآمد', incomeSheet], ['', '🛒', 'خرید', purchaseSheet], ['', '📒', 'نسیه', () => saleSheet()], ['pay', '⇣', 'دریافت از مشتری', () => cpaySheet()], ['', '⇄', 'انتقال', transferSheet]]
         .map(([c, ic, t2, f]) => h('button', { class: 'act ' + c, onclick: f }, h('i', null, ic), t2))),
-    h('button', { class: 'act ziggurat-entry', onclick: () => { tab = 'ziggurat'; window.scrollTo(0, 0); render(); } },
-      h('i', { 'aria-hidden': 'true' }, '▤'), 'زیگورات', h('span', { 'aria-hidden': 'true' }, '‹')));
+    h('div', { class: 'section-entries' },
+      h('button', { class: 'act ziggurat-entry', onclick: () => { tab = 'manzel'; window.scrollTo(0, 0); render(); } },
+        h('i', { 'aria-hidden': 'true' }, '⌂'), 'منزل', h('span', { 'aria-hidden': 'true' }, '‹')),
+      h('button', { class: 'act ziggurat-entry', onclick: () => { tab = 'ziggurat'; window.scrollTo(0, 0); render(); } },
+        h('i', { 'aria-hidden': 'true' }, '▤'), 'زیگورات', h('span', { 'aria-hidden': 'true' }, '‹'))));
   if (needBackup()) el.append(h('div', { class: 'card bkb' }, h('div', null, h('b', null, '💾 پشتیبان امروز'), h('div', { class: 'sm' }, S.settings.lastBackup ? 'از آخرین پشتیبان (' + C.fmtDateLong(S.settings.lastBackup) + ') تغییر داشتی. با یک ضربه فایلش را در Files یا iCloud ذخیره کن.' : 'هنوز پشتیبان نگرفته‌ای. اطلاعات فقط روی همین گوشی است؛ یک فایل پشتیبان در Files یا iCloud ذخیره کن.')),
     h('div', { class: 'btns' }, h('button', { class: 'btn', onclick: exportBackup }, 'گرفتن پشتیبان'), h('button', { class: 'btn sec', style: 'flex:0 0 auto;width:auto', onclick: () => { bkLater = true; render(); } }, 'بعداً'))));
   const adv = C.advice(S, t, R);
   el.append(h('h2', null, 'دستیار'), h('div', { class: 'card' }, adv.map(a => h('div', {
-    class: 'adv ' + a.lvl + (a.act ? ' go' : ''), onclick: a.act ? () => { if (a.act === 'cust' && a.id) customerSheet(a.id); else if (a.act === 'rent') { tab = 'ziggurat'; zigguratTab = 'rent'; window.scrollTo(0, 0); render(); } else { tab = a.act; render(); } } : null,
+    class: 'adv ' + a.lvl + (a.act ? ' go' : ''), onclick: a.act ? () => { if (a.act === 'cust' && a.id) customerSheet(a.id); else if (a.act === 'rent') { tab = 'ziggurat'; zigguratTab = 'rent'; window.scrollTo(0, 0); render(); } else if (a.act === 'homeRent') { tab = 'manzel'; homeTab = 'rent'; window.scrollTo(0, 0); render(); } else { tab = a.act; render(); } } : null,
   }, h('span', { class: 'dot' }), h('span', null, a.text)))));
   el.append(h('h2', null, C.ymLabel(R.ym)), h('div', { class: 'card' },
     h('div', { class: 'kv' }, h('span', null, 'درآمد'), h('b', null, num(m.income))),
     h('div', { class: 'kv' }, h('span', null, 'خرج'), h('b', null, num(m.spend))),
+    h('div', { class: 'kv sm mut' }, h('span', null, '· از این، خرج منزل'), h('span', null, num(C.homeMonth(S, R.ym).total))),
     h('div', { class: 'kv' }, h('span', null, 'باقی‌مانده'), h('b', null, num(m.net, m.net >= 0 ? 'pos' : 'negc')))));
   return el;
 }
@@ -857,7 +877,7 @@ function renderObl(R) {
       h('div', { class: 'm' }, h('b', null, o.title), h('span', { class: 'sm mut' }, C.fmtDate(o.due) + ' • ' + C.relDays(o.days))),
       h('div', null, o.known ? num(o.amount) : h('span', { class: 'mut sm' }, 'مبلغ نامشخص')), h('span', { class: 'pill ' + (o.days < 0 ? 'bad' : cls) }, ({ cheque: 'چک', debt: 'بدهی', ziggurat: 'زیگورات', bill: 'قبض', rent: 'کرایه' })[o.kind])))));
   });
-  if (!any) el.append(h('div', { class: 'empty' }, 'تعهدی ثبت نشده. چک‌های داده‌شده، خریدهای قسطی، کرایهٔ مغازه و هزینه‌های ثابت ماهانه (مثل کرایه خانه) اینجا می‌آیند و قبل از سررسید یادآوری می‌شوند.'));
+  if (!any) el.append(h('div', { class: 'empty' }, 'تعهدی ثبت نشده. چک‌های داده‌شده، خریدهای قسطی، کرایهٔ مغازه و خانه و قبض‌های ثابت ماهانه اینجا می‌آیند و قبل از سررسید یادآوری می‌شوند.'));
   el.append(h('div', { class: 'sm mut', style: 'margin-top:8px' }, 'روی هر مورد بزن تا «پرداخت شد» را ثبت کنی.'));
   return el;
 }
@@ -1336,7 +1356,7 @@ function render() {
   const nav = $('#nav'); nav.innerHTML = '';
   TABS.forEach(([k, t]) => { const b = h('button', { class: k === tab ? 'on' : '', onclick: () => { tab = k; window.scrollTo(0, 0); render(); } }); b.innerHTML = '<svg viewBox="0 0 24 24">' + ICONS[k] + '</svg>'; b.append(t); if (k === 'obl') { const n = R.obl.filter(o => o.days <= 7).length; if (n) b.append(h('span', { class: 'badge' }, C.toFa(n))); } nav.append(b); });
   const app = $('#app'); const y = window.scrollY; app.innerHTML = '';
-  app.append(({ home: renderHome, cust: renderCust, obl: renderObl, report: renderReport, settings: renderSettings, ziggurat: renderZiggurat })[tab](R));
+  app.append(({ home: renderHome, cust: renderCust, obl: renderObl, report: renderReport, settings: renderSettings, ziggurat: renderZiggurat, manzel: renderManzel })[tab](R));
   window.scrollTo(0, y);
 }
 function boot() {

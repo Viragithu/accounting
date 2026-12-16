@@ -227,13 +227,16 @@
       paidCount: months.filter(m => m.status === 'paid').length, lateCount: months.filter(m => m.status === 'late').length,
       daysLeft: C.diffDays(today, lease.end), started: lease.start <= today, ended: lease.end <= today };
   };
+  // هر قرارداد مال مغازه (زیگورات) است یا منزل؛ قراردادهای قدیمی scope ندارند و مال مغازه‌اند.
+  C.leaseScope = lease => lease.scope === 'home' ? 'home' : 'ziggurat';
+  C.leaseTitle = lease => lease.title || (C.leaseScope(lease) === 'home' ? 'خانه' : 'مغازه');
   // قرارداد جاری: امروز داخلش است؛ وگرنه نزدیک‌ترین بعدی؛ وگرنه آخرین قرارداد.
-  C.currentLease = (S, today) => {
-    const sorted = [...S.leases].sort((a, b) => b.start.localeCompare(a.start));
+  C.currentLease = (S, today, scope = 'ziggurat') => {
+    const sorted = S.leases.filter(l => C.leaseScope(l) === scope).sort((a, b) => b.start.localeCompare(a.start));
     return sorted.find(l => l.start <= today && today < l.end)
       || sorted.filter(l => l.start > today).pop() || sorted[0] || null;
   };
-  C.leaseRenewed = (S, lease) => S.leases.some(l => l !== lease && l.start >= lease.end);
+  C.leaseRenewed = (S, lease) => S.leases.some(l => l !== lease && C.leaseScope(l) === C.leaseScope(lease) && l.start >= lease.end);
 
   /* ---------- محاسبات اصلی ---------- */
   C.compute = (S, today) => {
@@ -272,7 +275,7 @@
     S.debts.forEach(d => { const rem = Math.round(d.total - (debtPaid[d.id] || 0)); if (rem > 0) obl.push({ kind: 'debt', id: d.id, title: 'بدهی ' + d.title, amount: rem, due: d.due, known: true, ref: d }); });
     for (const lease of S.leases) {
       for (const m of C.leaseMonths(lease, S, today)) {
-        if (m.left > 0 && m.days <= 30) obl.push({ kind: 'rent', id: lease.id + '|' + m.ym, title: 'کرایهٔ ' + (lease.title || 'مغازه') + ' · ' + C.ymLabel(m.ym), amount: m.left, due: m.due, known: true, ref: { lease: lease.id, ym: m.ym } });
+        if (m.left > 0 && m.days <= 30) obl.push({ kind: 'rent', id: lease.id + '|' + m.ym, title: 'کرایهٔ ' + C.leaseTitle(lease) + ' · ' + C.ymLabel(m.ym), amount: m.left, due: m.due, known: true, ref: { lease: lease.id, ym: m.ym } });
       }
     }
     S.billItems.filter(i => i.status === 'pending').forEach(i => {
@@ -330,6 +333,21 @@
       }
     }
     return { income, spend, net: income - spend, count, cats, incomes };
+  };
+
+  // خرج‌های منزل: هر خرجی که مال زیگورات (یا دسته‌های قدیمی مغازه) نیست.
+  C.isHomeExpense = t => t.t === 'expense' && t.scope !== 'ziggurat' && t.scope !== 'shop';
+  C.homeMonth = (S, ym) => {
+    const rows = S.tx.filter(t => C.isHomeExpense(t) && t.date && C.ym(t.date) === ym)
+      .sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+    const cats = {};
+    let total = 0;
+    for (const t of rows) {
+      const cat = t.lease ? 'کرایه خانه' : t.cat || 'سایر';
+      cats[cat] = C.moneyRound((cats[cat] || 0) + t.amount);
+      total = C.moneyRound(total + t.amount);
+    }
+    return { rows, cats, total };
   };
 
   C.projectAssignable = t => ['income', 'sale', 'cpay', 'return', 'expense', 'purchase', 'chq', 'dpay'].includes(t.t);
@@ -393,11 +411,12 @@
       .map(x => ({ c: x.c, bal: x.r.bal, days: C.diffDays(x.r.lastPay || x.r.first || today, today) }))
       .filter(x => x.days >= 30 && !promised.has(x.c.id)).sort((a, b) => b.bal - a.bal).slice(0, 2);
     slow.forEach(x => out.push({ lvl: 'warn', text: x.c.name + ' ' + C.toFa(x.days) + ' روز است پولی نداده؛ مانده ' + sh(x.bal) + '.', act: 'cust', id: x.c.id }));
-    const lease = C.currentLease(S, today);
-    if (lease && !C.leaseRenewed(S, lease)) {
-      const d = C.diffDays(today, lease.end), name = 'قرارداد کرایهٔ ' + (lease.title || 'مغازه');
-      if (d >= 0 && d <= 30) out.push({ lvl: 'warn', act: 'rent', text: name + ' ' + (d === 0 ? 'امروز' : C.toFa(d) + ' روز دیگر') + ' (' + C.fmtDateLong(lease.end) + ') تمام می‌شود. برای تمدید با صاحب‌ملک صحبت کن.' });
-      else if (d < 0 && d >= -60) out.push({ lvl: 'bad', act: 'rent', text: name + ' ' + C.toFa(-d) + ' روز است تمام شده و تمدیدش ثبت نشده.' });
+    for (const scope of ['ziggurat', 'home']) {
+      const lease = C.currentLease(S, today, scope);
+      if (!lease || C.leaseRenewed(S, lease)) continue;
+      const d = C.diffDays(today, lease.end), name = 'قرارداد کرایهٔ ' + C.leaseTitle(lease), act = scope === 'home' ? 'homeRent' : 'rent';
+      if (d >= 0 && d <= 30) out.push({ lvl: 'warn', act, text: name + ' ' + (d === 0 ? 'امروز' : C.toFa(d) + ' روز دیگر') + ' (' + C.fmtDateLong(lease.end) + ') تمام می‌شود. برای تمدید با صاحب‌ملک صحبت کن.' });
+      else if (d < 0 && d >= -60) out.push({ lvl: 'bad', act, text: name + ' ' + C.toFa(-d) + ' روز است تمام شده و تمدیدش ثبت نشده.' });
     }
     const m = R.month;
     if (m.income > 0 && m.spend > m.income) out.push({ lvl: 'warn', text: 'این ماه خرجت (' + sh(m.spend) + ') از درآمدت (' + sh(m.income) + ') بیشتر شده.', act: 'report' });
