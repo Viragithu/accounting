@@ -513,6 +513,7 @@ function zigguratRentMonth(leaseId, ym) {
       zigguratLine('سررسید', C.fmtDateLong(month.due) + ' (' + C.relDays(month.days) + ')'),
       zigguratLine('کرایهٔ این ماه', zigguratMoney(lease.rent)),
       zigguratLine('پرداخت شده', zigguratMoney(month.paid)),
+      month.credit ? zigguratLine('از اضافه‌پرداخت ماه‌های دیگر', zigguratMoney(month.credit)) : '',
       zigguratLine('مانده', zigguratMoney(month.left)),
       h('div', { style: 'margin-top:6px' }, h('span', { class: 'pill ' + cls }, label))));
     if (month.payments.length) b.append(h('h2', null, 'پرداخت‌ها'), h('div', { class: 'card list project-list' }, month.payments.map(t =>
@@ -584,7 +585,7 @@ function zigguratRent(scope = zigguratScope) {
     return h('button', { type: 'button', class: 'it', onclick: () => zigguratRentMonth(lease.id, m.ym) },
       h('span', { class: 'cnum' }, C.toFa(m.i + 1)),
       h('span', { class: 'm' }, h('b', null, C.ymLabel(m.ym)), h('span', { class: 'sm mut' }, 'سررسید ' + C.fmtDate(m.due) + (hasReceipt ? ' · 📎 رسید' : ''))),
-      h('span', { class: 'sm' }, num(m.status === 'paid' ? m.paid : m.left), h('span', { class: 'pill ' + cls + ' ziggurat-state' }, label)));
+      h('span', { class: 'sm' }, num(m.status === 'paid' ? m.paid + m.credit : m.left), h('span', { class: 'pill ' + cls + ' ziggurat-state' }, label)));
   })));
   const others = mine.filter(l => l !== lease).sort((a, b) => b.start.localeCompare(a.start));
   el.append(h('div', { class: 'ziggurat-actions' }, add));

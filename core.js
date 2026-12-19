@@ -209,13 +209,21 @@
       const at = C.addMonths(lease.start, i);
       if (at >= lease.end) break;
       const ym = C.ym(at), [y, m] = ym.split('-').map(Number);
-      const due = C.jToISO(y, m, Math.min(C.leaseDay(lease), C.jMonthLen(y, m)));
+      const scheduled = C.jToISO(y, m, Math.min(C.leaseDay(lease), C.jMonthLen(y, m)));
+      const due = scheduled < lease.start ? lease.start : scheduled;
       const payments = (byYm.get(ym) || []).sort((a, b) => (a.date || '').localeCompare(b.date || ''));
       const paid = C.moneyRound(payments.reduce((total, t) => total + t.amount, 0));
       const left = Math.max(0, C.moneyRound(lease.rent - paid));
       const days = C.diffDays(today, due);
-      const status = left <= 0 ? 'paid' : days < 0 ? 'late' : paid > 0 ? 'part' : 'open';
-      out.push({ i, ym, due, payments, paid, left, days, status });
+      out.push({ i, ym, due, payments, paid, left, days });
+    }
+    // پس از کاهش کرایه، مازاد پرداخت را بدون جابه‌جایی تراکنش‌ها به قدیمی‌ترین مانده‌ها اعمال کن.
+    let credit = C.moneyRound(out.reduce((sum, m) => sum + Math.max(0, m.paid - lease.rent), 0));
+    for (const m of out) {
+      m.credit = Math.min(credit, m.left);
+      credit = C.moneyRound(credit - m.credit);
+      m.left = C.moneyRound(m.left - m.credit);
+      m.status = !m.left ? 'paid' : m.days < 0 ? 'late' : m.paid + m.credit > 0 ? 'part' : 'open';
     }
     return out;
   };
